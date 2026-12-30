@@ -2,11 +2,11 @@
   "layers": [
     {
       "kind": "code",
-      "file": "comforts-0.1.0.marrow",
-      "blake3": "9c59121ffb64b9b32126d984bcbff8905d2a56dbef505be9f7b6a48235f0a033",
-      "size": 58400,
-      "entries": 26,
-      "sha256": "be3d1d5bf169b5ca03f92a10e4235c3bf10c973c4967f5c5fa544f0d38036bb4"
+      "file": "comforts-0.1.1.marrow",
+      "blake3": "45fe782b44d005ffd9608de2f6b2b44b8b04b9e26528d6f47d246be12cae8cbe",
+      "size": 59274,
+      "entries": 27,
+      "sha256": "54fed4e37675e3a4a893857cc9bb8578e798cf0b56e0dac8c4be293718bab81f"
     },
     {
       "kind": "assets",

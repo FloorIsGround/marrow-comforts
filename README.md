@@ -7,7 +7,7 @@ Take a sleeping bag on the road and keep your bed at home as your respawn point.
 <!-- release-gallery -->
 ![A red sleeping bag at a spruce camp with a yellow hammock between two trees.](docs/media/camp.png)
 
-[Download 0.1.0](https://github.com/FloorIsGround/marrow-comforts/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+[Download 0.1.1](https://github.com/FloorIsGround/marrow-comforts/releases/tag/v0.1.1) · Install on both client and server · [Release checks](release/README.md)
 
 <details>
 <summary>More gameplay screenshots</summary>
