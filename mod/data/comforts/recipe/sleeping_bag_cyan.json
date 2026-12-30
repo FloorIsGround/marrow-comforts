@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "comforts:sleeping_bag",
+  "pattern": [
+    "W",
+    "W",
+    "W"
+  ],
+  "key": {
+    "W": "minecraft:cyan_wool"
+  },
+  "result": {
+    "id": "comforts:sleeping_bag_cyan",
+    "count": 1
+  }
+}

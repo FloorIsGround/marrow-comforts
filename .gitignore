@@ -1,0 +1,15 @@
+/build/
+/target/
+/.blood/
+/.marrow/
+**/.blood/
+**/.marrow/
+__pycache__/
+*.py[cod]
+*.clot
+*.bmod
+*.mcnt
+*.marrow
+*.zip
+*.jar
+*.log

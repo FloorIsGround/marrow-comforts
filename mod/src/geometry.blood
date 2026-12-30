@@ -1,0 +1,83 @@
+namespace comforts
+
+// Positions are always dimension-qualified. Facing runs from the foot to the pillow.
+@derive(Copy, Eq)
+pub struct Cell {
+    dim: i32
+    x: i32
+    y: i32
+    z: i32
+}
+
+@derive(Copy, Eq)
+pub struct Bed {
+    foot: Cell
+    face: u8
+    id: u64
+}
+
+pub fn Cell.valid(p: Cell) -> bool {
+    p.x >= -30000000 && p.x < 30000000 && p.z >= -30000000 && p.z < 30000000
+        && p.y >= -2048 && p.y < 2048
+}
+
+// Only call for validated Minecraft positions. Include up for the clearance test.
+pub fn Cell.step(p: Cell, face: u8) -> Cell {
+    let q = p
+    match face {
+        0u8 => { q.y -= 1 },
+        1u8 => { q.y += 1 },
+        2u8 => { q.z -= 1 },
+        3u8 => { q.z += 1 },
+        4u8 => { q.x -= 1 },
+        5u8 => { q.x += 1 },
+        _ => {},
+    }
+    q
+}
+
+pub fn Cell.center(p: Cell, height: f64) -> marrow.Vec3d {
+    marrow.Vec3d { x: p.x.to_f64() + 0.5, y: p.y.to_f64() + height, z: p.z.to_f64() + 0.5 }
+}
+
+priv fn horizontal(face: u8) -> bool { face >= 2 && face <= 5 }
+
+priv fn direction(face: u8) -> str {
+    match face {
+        2u8 => "north",
+        3u8 => "south",
+        4u8 => "west",
+        5u8 => "east",
+        _ => "",
+    }
+}
+
+pub fn Bed.head(b: Bed) -> Cell { b.foot.step(b.face) }
+pub fn Bed.near_post(b: Bed) -> Cell { b.foot.step(b.face ^ 1u8) }
+pub fn Bed.far_post(b: Bed) -> Cell { b.head().step(b.face) }
+pub fn Bed.contains(b: Bed, p: Cell) -> bool { b.foot == p || b.head() == p }
+pub fn Bed.rise(b: Bed) -> f32 { if gear(b.id) == .Bag { 0.1875f32 } else { 0.0625f32 } }
+
+pub fn Bed.overlaps(b: Bed, other: Bed) -> bool {
+    b.contains(other.foot) || b.contains(other.head())
+}
+
+priv fn at_end(p: Cell, face: u8, id: u64, head: bool) -> Option<Bed> {
+    if !p.valid() || !horizontal(face) || !(gear(id) is .Bag | .Cloth) { return .None }
+    let foot = if head { p.step(face ^ 1u8) } else { p }
+    let b = Bed { foot, face, id }
+    if !foot.valid() || !b.head().valid() { return .None }
+    .Some(b)
+}
+
+priv fn span(p: Cell, face: u8, id: u64) -> Option<Bed> {
+    if !p.valid() || !horizontal(face) || gear(id) != .Cloth { return .None }
+    let .Some(b) = at_end(p.step(face), face, id, false) else { return .None }
+    if b.far_post().valid() { .Some(b) } else { .None }
+}
+
+priv fn surface_in_range(p: Cell, pos: marrow.Vec3d) -> bool {
+    let c = p.center(0.0)
+    std.f64.abs(c.x - pos.x) <= 3.0 && std.f64.abs(c.y - pos.y) <= 2.0
+        && std.f64.abs(c.z - pos.z) <= 3.0
+}

@@ -1,0 +1,3 @@
+hammocksStopPhantoms = false
+restrictSleeping = true
+restMultiplier = 20.0

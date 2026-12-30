@@ -1,0 +1,307 @@
+namespace comforts
+
+priv fn sample_bag() -> Bed {
+    Bed { foot: Cell { dim: 0, x: 15, y: 64, z: 3 }, face: 5,
+          id: content.id_hash(NS, "sleeping_bag_red") }
+}
+
+priv fn player_fixture(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: u32, p: Cell) {
+    let _ = marrow.sim_add_player(s, id, p.dim, p.center(0.0))
+    let vitals = marrow.player_vitals_empty()
+    vitals.health = 20.0
+    vitals.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(s, id, .Some(vitals))
+}
+
+priv fn prep(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    marrow.sim_set_active_state_domain(s, marrow.STATE_DOMAIN_SERVER)
+    marrow.sim_set_content_pack(s, definitions())
+    let w = marrow.world_info_empty()
+    w.min_y = -64
+    w.height = 384
+    w.game_time = 12000
+    w.day_time = 15000
+    marrow.sim_set_world_info(s, 0, w)
+    for x in [0i32, 1i32] { marrow.sim_set_chunk_loaded(s, 0, x, 0, true) }
+    player_fixture(s, 7, sample_bag().foot)
+    player_fixture(s, 8, sample_bag().head())
+}
+
+priv fn set_mapping(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, state: u32, id: u64) {
+    marrow.sim_set_block_meta(s, state, .Some(marrow.BlockMeta {
+        block_hash: id, block_item_hash: id, clone_item_hash: id, fluid_hash: 0,
+        fluid_bucket_hash: 0, host_state_id: state, light_emission: 0, flags: 0,
+    }))
+}
+
+priv fn lay(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, b: Bed, portable: bool)
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    let assert .Some(f) = marrow.WorldRead.block_state_id("comforts:sleeping_bag_red[facing=east,part=foot,waterlogged=false,portable=false]")
+    let assert .Some(h) = marrow.WorldRead.block_state_id("comforts:sleeping_bag_red[facing=east,part=head,waterlogged=false,portable=false]")
+    let assert .Some(fp) = marrow.WorldRead.block_state_with(f, "portable", "true")
+    let assert .Some(hp) = marrow.WorldRead.block_state_with(h, "portable", "true")
+    for state in [f, h, fp, hp] { set_mapping(s, state, b.id) }
+    let n = if portable { b.write(fp, hp) } else { b.write(f, h) }
+    assert n == 2 && b.intact()
+}
+
+test "one sleeper owns both ends until release and a duplicate wake cannot pay twice" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    let wake = marrow.PlayerWakeEvent { player_id: 7, dim: 0, reason: marrow.WAKE_LEFT_BED, skipped: 0 }
+    provide { marrow.SimHost(s) } {
+        lay(s, b, true)
+        assert b.foot.allowed(7) && b.head().allowed(7)
+        attempt(7, b, true)
+        let assert .Some(started) = marrow.sim_player_sleep_at_entry(s, 7)
+        assert started.x == 16 && started.y == 64 && started.height == 0.1875f32
+        attempt(8, b, true)
+        assert marrow.sim_player_sleep_at_entry(s, 8) is .None
+        on_player_wake(marrow.PlayerWakeEvent { player_id: 8, ..wake })
+        assert b.intact()
+        marrow.sim_clear_player_sleep_at(s, 7)
+        on_player_wake(wake)
+        on_player_wake(wake)
+        assert b.foot.read() == 0 && b.head().read() == 0
+        let returned = marrow.WorldRead.player_slot_get(7, 0)
+        assert returned.key.bits == b.id && returned.amount == 1
+    }
+}
+
+test "unloaded and protected partners veto use and failed sleep never leases a bed" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    provide { marrow.SimHost(s) } {
+        lay(s, b, false)
+        marrow.sim_set_chunk_loaded(s, 0, 1, 0, false)
+        assert !b.clear()
+        attempt(7, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .None
+        marrow.sim_set_chunk_loaded(s, 0, 1, 0, true)
+        marrow.sim_set_player_may_interact(s, 7, 0, 16, 64, 3, false)
+        attempt(7, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .None
+        marrow.sim_set_player_may_interact(s, 7, 0, 16, 64, 3, true)
+        marrow.sim_set_next_player_sleep_result(s, .Some(marrow.SLEEP_RESULT_NOT_SAFE))
+        attempt(7, b, false)
+        assert retire(7) is .None
+        assert b.intact()
+        attempt(8, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 8) is .Some(_)
+        on_player_wake(marrow.PlayerWakeEvent { player_id: 8, dim: 0, reason: marrow.WAKE_NIGHT_SKIPPED, skipped: 9000 })
+        assert b.intact()
+        assert marrow.WorldRead.player_slot_get(8, 0).amount == 0
+    }
+}
+
+test "interrupted sleep, disconnect, world unload and stale wake never affect replacement blocks" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    let wake = marrow.PlayerWakeEvent { player_id: 7, dim: 0, reason: marrow.WAKE_LEFT_BED, skipped: 0 }
+    let event = marrow.event_context_empty()
+    event.player_id = 7
+    marrow.sim_set_event_context(s, event)
+    provide { marrow.SimHost(s) } {
+        lay(s, b, true)
+        attempt(7, b, true)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .Some(_)
+        on_player_leave()
+        on_player_wake(wake)
+        assert b.intact()
+        assert marrow.WorldRead.player_slot_get(7, 0).amount == 0
+        marrow.sim_clear_player_sleep_at(s, 7)
+        attempt(8, b, true)
+        assert marrow.sim_player_sleep_at_entry(s, 8) is .Some(_)
+        on_world_load()
+        assert retire(8) is .None
+        assert b.head().set(42)
+        assert !b.clear()
+        settle(b)
+        assert b.head().read() == 42 && b.foot.read() == 0
+        settle(b)
+        assert marrow.sim_dropped_items_ex(s).len() == 1
+    }
+}
+
+test "schedule authorization expires and moving or replacing a bed invalidates pending use" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    let job = Placement { bed: b, player: 7, tick: 100, portable: true }
+    provide { marrow.SimHost(s) } {
+        let assert .Some(l) = camp()
+        l.value.pending.push(job)
+        release(move l)
+        assert take_job(b, 106) is .None
+        let assert .Some(other) = camp()
+        other.value.pending.push(job)
+        release(move other)
+        assert take_job(Bed { face: 2, ..b }, 101) is .None
+        assert take_job(b, 101) is .None
+        let assert .Some(last) = camp()
+        last.value.pending.push(job)
+        release(move last)
+        assert take_job(b, 101) is .Some(_)
+        assert take_job(b, 101) is .None
+    }
+}
+
+test "a failed item spawn leaves a mineable foot without replacing foreign blocks" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    provide { marrow.SimHost(s) } {
+        lay(s, b, false)
+        let before = b.foot.read()
+        assert b.head().set(42)
+        marrow.sim_set_faults(s, marrow.SimFaultConfig.fail_always(marrow.SIM_FAULT_DROP_ITEM))
+        settle(b)
+        assert b.foot.read() == before && b.head().read() == 42
+        assert marrow.sim_dropped_items_ex(s).len() == 0
+        assert b.foot.set(48)
+        refund_drop(b.foot, before, b.foot, b.id, false)
+        assert b.foot.read() == 48
+        assert b.foot.set(before)
+        marrow.sim_clear_faults(s)
+        settle(b)
+        settle(b)
+        assert b.foot.read() == 0 && b.head().read() == 42
+        assert marrow.sim_dropped_items_ex(s).len() == 1
+    }
+}
+
+test "time settings restrict the host window and never override a world refusal" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    provide { marrow.SimHost(s) } {
+        lay(s, b, false)
+        marrow.sim_set_dimension_is_day(s, 0, .Some(true))
+        attempt(7, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .None
+        let _ = marrow.Save.cfg_set("sleepingBagUse", "DAY")
+        marrow.sim_set_dimension_is_day(s, 0, .Some(false))
+        attempt(7, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .None
+        marrow.sim_set_dimension_is_day(s, 0, .Some(true))
+        marrow.sim_set_next_player_sleep_result(s, .Some(marrow.SLEEP_RESULT_NOT_POSSIBLE_NOW))
+        attempt(7, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .None
+        assert retire(7) is .None && b.intact()
+        attempt(7, b, false)
+        assert marrow.sim_player_sleep_at_entry(s, 7) is .Some(_)
+    }
+}
+
+test "placement requires a real generation-tagged player and a matching plain item" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let b = sample_bag()
+    let e = marrow.block_hook_event_empty()
+    e.kind = marrow.BEV_PLACE_CHECK
+    e.entity_id = marrow.player_entity(7).bits
+    e.block_hash = b.id
+    e.item.key.bits = b.id
+    e.item.amount = 1
+    provide { marrow.SimHost(s) } {
+        let assert .Some(rolled) = marrow.WorldRead.block_state_id("comforts:sleeping_bag_red[facing=west,part=rolled,waterlogged=false,portable=false]")
+        e.state = rolled
+        set_mapping(s, rolled, b.id)
+        assert may_place(e, b.foot)
+        for handle in [0u64, 7u64, marrow.player_entity(9).bits, 8589934599u64] {
+            assert !may_place(marrow.BlockHookEvent { entity_id: handle, ..e }, b.foot)
+        }
+        e.item.aux_val = 9
+        assert !may_place(e, b.foot)
+        e.item.aux_val = 0
+        e.item.amount = 0
+        assert !may_place(e, b.foot)
+        e.item.amount = 1
+        e.item.key.bits = content.id_hash(NS, "sleeping_bag_pink")
+        assert !may_place(e, b.foot)
+        e.item.key.bits = b.id
+        marrow.sim_set_player_may_interact(s, 7, 0, 16, 64, 3, false)
+        assert !may_place(e, b.foot)
+    }
+}
+
+test "a double placement cannot consume lava, a stream or block entity in either cell" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let replaceable = marrow.BLOCK_KNOWN | marrow.BLOCK_REPLACEABLE
+    let water = replaceable | marrow.BLOCK_FLUID_ANY | marrow.BLOCK_FLUID_WATER
+    let lava = replaceable | marrow.BLOCK_FLUID_ANY | marrow.BLOCK_FLUID_LAVA
+    let b = sample_bag()
+    let e = marrow.block_hook_event_empty()
+    e.kind = marrow.BEV_PLACE_CHECK
+    e.entity_id = marrow.player_entity(7).bits
+    e.block_hash = b.id
+    e.item.key.bits = b.id
+    e.item.amount = 2
+    provide { marrow.SimHost(s) } {
+        let assert .Some(rolled) = marrow.WorldRead.block_state_id("comforts:sleeping_bag_red[facing=west,part=rolled,waterlogged=false,portable=false]")
+        e.state = rolled
+        set_mapping(s, rolled, b.id)
+        for p in [b.foot, b.head()] {
+            assert p.set(92)
+            for flags in [water, lava, lava | marrow.BLOCK_FLUID_SOURCE, replaceable | marrow.BLOCK_ENTITY,
+                replaceable | marrow.BLOCK_FLUID_ANY, marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE] {
+                marrow.sim_set_block_facts(s, 92, marrow.BlockFacts { flags, ..marrow.block_facts_empty() })
+                assert !may_place(e, b.foot)
+                assert p.read() == 92
+            }
+            marrow.sim_set_block_facts(s, 92, marrow.BlockFacts { flags: water | marrow.BLOCK_FLUID_SOURCE,
+                ..marrow.block_facts_empty() })
+            assert may_place(e, b.foot)
+            assert p.set(0)
+        }
+    }
+}
+
+test "overflow queues one bag and rejected drops leave one mineable owner" {
+    for refused in [false, true] {
+        let s = marrow.sim_new()
+        defer marrow.sim_close(move s)
+        prep(s)
+        let b = sample_bag()
+        let other = content.id_hash(NS, "sleeping_bag_blue")
+        provide { marrow.SimHost(s) } {
+            lay(s, b, true)
+            let before = b.foot.read()
+            for slot in 0u16..36u16 {
+                assert marrow.WorldWrite.player_inventory_transfer(7, slot, other, 0, 64, 0, false).moved == 64
+            }
+            attempt(7, b, true)
+            assert marrow.sim_player_sleep_at_entry(s, 7) is .Some(_)
+            marrow.sim_clear_player_sleep_at(s, 7)
+            if refused { marrow.sim_set_faults(s, marrow.SimFaultConfig.fail_always(marrow.SIM_FAULT_DROP_ITEM)) }
+            let wake = marrow.PlayerWakeEvent { player_id: 7, dim: 0, reason: marrow.WAKE_LEFT_BED, skipped: 0 }
+            on_player_wake(wake)
+            on_player_wake(wake)
+            let drops = marrow.sim_dropped_items_ex(s)
+            assert marrow.sim_player_give_drops(s).len() == 0 && b.head().read() == 0
+            if refused {
+                assert drops.len() == 0 && b.foot.read() == before
+            } else {
+                assert drops.len() == 1 && b.foot.read() == 0
+                assert drops[0].stack.key.bits == b.id && drops[0].stack.amount == 1
+                assert drops[0].pos.x == b.head().center(0.25).x
+            }
+            for slot in 0u16..36u16 {
+                let original = marrow.WorldRead.player_slot_get(7, slot)
+                assert original.key.bits == other && original.amount == 64
+            }
+        }
+    }
+}

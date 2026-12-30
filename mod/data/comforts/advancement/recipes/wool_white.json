@@ -1,0 +1,20 @@
+{
+  "criteria": {
+    "materials": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:white_wool"
+          }
+        ]
+      }
+    }
+  },
+  "rewards": {
+    "recipes": [
+      "comforts:sleeping_bag_white",
+      "comforts:hammock_white"
+    ]
+  }
+}

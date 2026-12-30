@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.png binary
+LICENSE-UPSTREAM -text
+COPYING -text
+COPYING.LESSER.txt -text

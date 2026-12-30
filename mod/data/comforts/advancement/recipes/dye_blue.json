@@ -1,0 +1,20 @@
+{
+  "criteria": {
+    "materials": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:blue_dye"
+          }
+        ]
+      }
+    }
+  },
+  "rewards": {
+    "recipes": [
+      "comforts:dye_sleeping_bag_blue",
+      "comforts:dye_hammock_blue"
+    ]
+  }
+}

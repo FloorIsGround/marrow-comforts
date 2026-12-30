@@ -1,0 +1,70 @@
+{
+  "ambientocclusion": true,
+  "textures": {
+    "particle": "comforts:block/sleeping_bag/orange",
+    "cloth": "comforts:block/sleeping_bag/orange"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        3,
+        16
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0.75,
+            0.75,
+            4.75,
+            4.75
+          ],
+          "texture": "#cloth"
+        },
+        "down": {
+          "uv": [
+            9.5,
+            4.75,
+            5.5,
+            0.75
+          ],
+          "texture": "#cloth"
+        },
+        "west": {
+          "uv": [
+            0.75,
+            0.75,
+            0.0,
+            4.75
+          ],
+          "texture": "#cloth",
+          "rotation": 90
+        },
+        "east": {
+          "uv": [
+            4.75,
+            0.75,
+            5.5,
+            4.75
+          ],
+          "texture": "#cloth",
+          "rotation": 270
+        },
+        "north": {
+          "uv": [
+            4.75,
+            0.75,
+            0.75,
+            0.0
+          ],
+          "texture": "#cloth"
+        }
+      }
+    }
+  ]
+}

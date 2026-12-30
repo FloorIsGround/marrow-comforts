@@ -1,0 +1,147 @@
+namespace comforts
+
+// No inventory lives here. The world holds the recoverable item in the foot
+// block even if a disconnect or server restart interrupts a placement or rest.
+@derive(Copy)
+priv struct Placement {
+    bed: Bed
+    player: u32
+    tick: i64
+    portable: bool
+}
+
+@derive(Copy)
+priv struct Rest {
+    bed: Bed
+    player: u32
+    at: Cell
+    portable: bool
+    creative: bool
+}
+
+priv struct Camp {
+    pending: Vec<Placement>
+    resting: Vec<Rest>
+    coalesced: Vec<Cell>
+    changed_at: u64
+}
+
+priv fn camp() -> Option<marrow.StateLease<Camp>> needs { marrow.Core } {
+    marrow.state_claim_server<Camp>() {
+        Camp { pending: Vec.new<Placement>(), resting: Vec.new<Rest>(),
+            coalesced: Vec.new<Cell>(), changed_at: 0 }
+    }
+}
+
+priv fn release(move l: marrow.StateLease<Camp>) needs { marrow.Core } {
+    let idle = l.value.pending.len() == 0 && l.value.resting.len() == 0
+        && (l.value.coalesced.len() == 0 || l.value.changed_at != marrow.Core.tick())
+    marrow.state_release(move l)
+    if idle { marrow.state_drop_server<Camp>() }
+}
+
+priv fn fresh(then: i64, now: i64) -> bool {
+    then >= 0 && now >= then && now - then <= 5
+}
+
+priv fn queue_placement(job: Placement) -> bool needs { marrow.Core, marrow.WorldWrite } {
+    let .Some(l) = camp() else { return false }
+    // Only keep a short-lived authorization for automatic use. An older
+    // queued tick may still unfold the bag, but cannot move a player.
+    let i = l.value.pending.len()
+    while i > 0 {
+        i -= 1
+        let prior = l.value.pending[i]
+        if prior.bed.foot == job.bed.foot || !fresh(prior.tick, job.tick) {
+            let _ = l.value.pending.swap_remove(i) ?? prior
+        }
+    }
+    let ok = l.value.pending.len() < 512 && job.bed.foot.request_update()
+    if ok { l.value.pending.push(job) }
+    release(move l)
+    ok
+}
+
+priv fn take_job(b: Bed, now: i64) -> Option<Placement> needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Camp>() else { return .None }
+    let l = move lease
+    let job: Option<Placement> = .None
+    for i in 0u64..l.value.pending.len() {
+        let candidate = l.value.pending[i]
+        if candidate.bed.foot != b.foot { continue }
+        let _ = l.value.pending.swap_remove(i) ?? candidate
+        if candidate.bed == b && fresh(candidate.tick, now) { job = .Some(candidate) }
+        break
+    }
+    release(move l)
+    job
+}
+
+priv fn busy(c: Camp, b: Bed, player: u32) -> bool {
+    for i in 0u64..c.resting.len() {
+        let active = c.resting[i]
+        if active.player == player || active.bed.overlaps(b) { return true }
+    }
+    false
+}
+
+priv fn retire(player: u32) -> Option<Rest> needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Camp>() else { return .None }
+    let l = move lease
+    let found: Option<Rest> = .None
+    for i in 0u64..l.value.resting.len() {
+        if l.value.resting[i].player == player {
+            let prior = l.value.resting[i]
+            found = .Some(l.value.resting.swap_remove(i) ?? prior)
+            break
+        }
+    }
+    for i in 0u64..l.value.pending.len() {
+        if l.value.pending[i].player == player { l.value.pending[i].player = 0 }
+    }
+    release(move l)
+    found
+}
+
+priv fn interrupt(p: Cell) -> Option<Rest> needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Camp>() else { return .None }
+    let l = move lease
+    let found: Option<Rest> = .None
+    for i in 0u64..l.value.resting.len() {
+        if l.value.resting[i].bed.contains(p) {
+            let prior = l.value.resting[i]
+            found = .Some(l.value.resting.swap_remove(i) ?? prior)
+            break
+        }
+    }
+    for i in 0u64..l.value.pending.len() {
+        if l.value.pending[i].bed.foot == p {
+            let prior = l.value.pending[i]
+            let _ = l.value.pending.swap_remove(i) ?? prior
+            break
+        }
+    }
+    release(move l)
+    found
+}
+
+/// The ID is no longer valid. Leave any placed gear in the world.
+pub fn on_player_leave() needs { marrow.Core, marrow.Net } {
+    if retire(marrow.Core.event_context().player_id) is .Some(r) { announce(r, .End) }
+}
+
+/// Do not transfer items into a dying player's inventory.
+pub fn on_player_death(ev: marrow.PlayerDeathEvent) needs { marrow.Core, marrow.Net } {
+    if retire(ev.player_id) is .Some(r) { announce(r, .End) }
+}
+
+/// A numeric player ID has no meaning across world boundaries.
+pub fn on_world_load() needs { marrow.Core } {
+    marrow.state_drop_server<Camp>()
+}
+
+/// Clear transient authorizations on unload.
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_client<Scene>()
+    marrow.state_drop_server<Camp>()
+}

@@ -1,0 +1,128 @@
+namespace comforts
+
+priv fn rolled_at(p: Cell, state: u32, id: u64) -> Option<Bed> needs { marrow.WorldRead } {
+    if gear(id) != .Bag || marrow.WorldRead.block_to_item(state) != id
+        || !is_value(state, "part", "rolled") { return .None }
+    at_end(p, facing(state) ^ 1u8, id, false)
+}
+
+priv fn may_place(e: marrow.BlockHookEvent, p: Cell) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    // Block hooks carry a generation-tagged entity handle, unlike player events.
+    let handle = marrow.player_entity(e.entity_id.to_u32())
+    if handle.bits != e.entity_id { return false }
+    let .Some(player) = marrow.entity_player_id(handle) else { return false }
+    if !p.allowed(player) || e.item.key.bits != e.block_hash || e.item.amount <= 0 { return false }
+    if e.item.aux_val != 0 {
+        notice(player, "comforts.custom")
+        return false
+    }
+    if !available(p.read()) { return false }
+    if gear(e.block_hash) == .Rope { return e.face == facing(e.state) && support(p, e.face) }
+    let .Some(b) = rolled_at(p, e.state, e.block_hash) else { return false }
+    b.head().allowed(player) && available(b.head().read())
+}
+
+// The first placement still goes through vanilla. Only unfold once it has made
+// it past other mods' vetoes and still owns the cell on the next block tick.
+priv fn unfold(p: Cell, state: u32, id: u64)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let .Some(b) = rolled_at(p, state, id) else { return }
+    let .Some(clock) = marrow.WorldRead.world_info(p.dim) else { return }
+    let .Some(job) = take_job(b, clock.game_time) else { return }
+    let head = b.head()
+    if !p.allowed(job.player) || !head.allowed(job.player) { return }
+    let before = head.read()
+    if !available(before) { return }
+    let .Some(f) = material(b, false, is_value(state, "waterlogged", "true"), job.portable) else { return }
+    let .Some(h) = material(b, true, state_flags(before) & marrow.BLOCK_FLUID_WATER != 0, job.portable) else { return }
+    if b.write(f, h) == 2 && job.portable { attempt(job.player, b, true) }
+}
+
+// Never infer a missing part or wall from an unloaded chunk. In a batch
+// removal the foot's normal loot has already run if it no longer exists.
+priv fn settle(b: Bed) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    if !b.matches(b.foot) || !b.head().loaded() { return }
+    let cloth = gear(b.id) == .Cloth
+    let prior = b.foot.read()
+    if b.matches(b.head()) {
+        if !cloth || !b.near_post().loaded() || !b.far_post().loaded()
+            || !b.near_post().step(b.face ^ 1u8).loaded() || !b.far_post().step(b.face).loaded()
+            || suspended(b) { return }
+        stop_at(b.foot)
+        if !b.clear() { return }
+    } else {
+        let .Some(empty) = vacant_state(b.foot.read()) else { return }
+        stop_at(b.foot)
+        if !b.foot.set(empty) { return }
+    }
+    if cloth { release_ropes(b) }
+    refund_drop(b.foot, prior, b.foot, b.id, false)
+}
+
+/// Reject unsupported placements and handle only the block ticks we requested.
+pub fn on_block_event() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let .Some(e) = marrow.WorldWrite.block_event() else { return }
+    let kind = gear(e.block_hash)
+    if kind == .Other { return }
+    let p = Cell { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    if e.kind == marrow.BEV_PLACE_CHECK {
+        if !may_place(e, p) { let _ = marrow.WorldWrite.block_event_reply(marrow.BEV_REPLY_CANCEL, 0, 0) }
+    } else if e.kind == marrow.BEV_NEIGHBOR_CHANGED && kind == .Rope {
+        // During a neighbor notification the chunk mirror may still show
+        // the wall that just disappeared. Let one full tick elapse before
+        // checking either a loose or a tensioned rope.
+        wall_changed(p)
+    } else if e.kind == marrow.BEV_SCHEDULED_TICK && p.loaded() && p.read() == e.state {
+        if kind == .Rope {
+            if wall_pending(p) { wall_changed(p) } else { check_wall(p, e.state) }
+        } else if is_value(e.state, "part", "rolled") {
+            if kind == .Bag { unfold(p, e.state, e.block_hash) }
+        } else if bed_from(p, e.state) is .Some(b) {
+            if b.foot == p { settle(b) }
+        }
+    }
+}
+
+/// Capture the real placer's choice without placing a second item.
+pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let e = marrow.Core.event_context()
+    if gear(e.block_hash) != .Bag || e.player_id == 0 || marrow.event_is_synthetic(e) { return }
+    let p = Cell { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    if !p.allowed(e.player_id) { marrow.Core.cancel_event(); return }
+    let .Some(b) = rolled_at(p, p.read(), e.block_hash) else { marrow.Core.cancel_event(); return }
+    let .Some(clock) = marrow.WorldRead.world_info(p.dim) else { marrow.Core.cancel_event(); return }
+    if !b.head().allowed(e.player_id) || !available(b.head().read())
+        || !queue_placement(Placement { bed: b, player: e.player_id, portable: allow_auto() && e.flags & 1 == 0,
+            tick: clock.game_time }) { marrow.Core.cancel_event() }
+}
+
+/// Match color, both coordinates, orientation and part before touching a neighbor.
+/// The foot alone owns loot. Mining the head redirects that one drop.
+pub fn on_block_break_committed(e: marrow.BlockBreakCommittedEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let kind = gear(e.block_hash)
+    if kind == .Other { return }
+    let p = Cell { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    if !p.valid() { return }
+    if kind == .Rope {
+        if is_value(e.state_id, "connected", "true") { cut(p, facing(e.state_id)) }
+        return
+    }
+    stop_at(p)
+    let .Some(b) = bed_from(p, e.state_id) else { return }
+    let head = b.head() == p
+    let mate = if head { b.foot } else { b.head() }
+    if !b.matches(mate) { return }
+    if head && e.player_id == 0 {
+        let _ = mate.request_update()
+        return
+    }
+    let prior = mate.read()
+    let .Some(next) = vacant_state(prior) else { return }
+    if !mate.set(next) { return }
+    if kind == .Cloth { release_ropes(b) }
+    if head && e.player_id != 0 && e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CREATIVE == 0
+        && e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CAN_HARVEST != 0 {
+        refund_drop(mate, prior, p, b.id, false)
+    }
+}

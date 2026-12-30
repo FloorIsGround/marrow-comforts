@@ -1,0 +1,34 @@
+Comforts for Marrow 0.1.0
+SPDX-License-Identifier: LGPL-3.0-or-later
+
+Original Comforts by Illusive Soulworks (TheIllusiveC4) and contributors
+Copyright (C) 2017-2022 Illusive Soulworks
+https://github.com/illusivesoulworks/comforts
+https://www.curseforge.com/minecraft/mc-mods/comforts/files/8298015
+
+Reference version 15.0.0+26.1.2 for NeoForge
+Upstream licensing and artwork snapshot
+https://github.com/illusivesoulworks/comforts/tree/7ea9216691580a2c9ee97b722a621ffa2b4c537d
+The README at that revision covers both code and assets. The original
+LICENSE is reproduced verbatim in LICENSE-UPSTREAM. Its SpectreLib
+paragraph refers to the original distribution. This port contains
+neither SpectreLib nor the original loader, logo or program.
+
+Changes made on 2026-12-30 by Comforts for Marrow contributors
+Copyright (C) 2026 Comforts for Marrow contributors
+Independent Blood implementation for Minecraft 26.4.1, including new
+block models, recipes, language data, configuration and behavior.
+The 67 in-game texture PNGs are unchanged. The two groups of cloth
+sheets are filed with block textures for the block texture atlas.
+Minecraft resources are referenced by identifier and supplied by the game.
+
+Source, tests, editable model generator and build instructions
+https://github.com/FloorIsGround/marrow-comforts
+The packaged .blood files and resource JSON are editable. Unpack both
+layers into one source directory, preserving their paths, then run:
+  marrow fuse . --compile --release --sandbox --mc 26.4.1 -o ../comforts.clot
+Use Marrow 0.3.26 with its matching SDK and Blood 0.0.26. Regenerate
+content.mcnt from the modified source when repacking with marrow pack.
+
+This community project is unaffiliated with Illusive Soulworks, Mojang,
+Microsoft and MarrowMC. See LICENSE, COPYING and COPYING.LESSER.txt.

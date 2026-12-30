@@ -1,0 +1,5 @@
+autoUse = false
+sleepingBagUse = "NONE"
+hammockUse = "NONE"
+enableSleepingBagRecipes = false
+enableHammockRecipes = false

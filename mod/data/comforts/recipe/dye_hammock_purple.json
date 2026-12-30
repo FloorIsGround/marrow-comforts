@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_transmute",
+  "category": "misc",
+  "group": "comforts:dye_hammock",
+  "input": "#comforts:hammocks",
+  "material": "minecraft:purple_dye",
+  "result": {
+    "id": "comforts:hammock_purple",
+    "count": 1
+  }
+}

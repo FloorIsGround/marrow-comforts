@@ -1,0 +1,160 @@
+namespace comforts
+
+priv fn support(p: Cell, face: u8) -> bool needs { marrow.WorldRead } {
+    if !horizontal(face) || !p.valid() { return false }
+    let wall = p.step(face ^ 1u8)
+    wall.loaded() && marrow.block_face_sturdy(state_flags(wall.read()), face)
+}
+
+priv fn post(p: Cell, face: u8) -> bool needs { marrow.WorldRead } {
+    if !p.loaded() { return false }
+    let state = p.read()
+    gear(marrow.WorldRead.block_to_item(state)) == .Rope && facing(state) == face
+}
+
+priv fn tied(p: Cell) -> bool needs { marrow.WorldRead } {
+    is_value(p.read(), "connected", "true")
+}
+
+priv fn suspended(b: Bed) -> bool needs { marrow.WorldRead } {
+    let a = b.near_post()
+    let z = b.far_post()
+    post(a, b.face) && post(z, b.face ^ 1u8) && tied(a) && tied(z)
+        && support(a, b.face) && support(z, b.face ^ 1u8)
+}
+
+priv fn untie(p: Cell, face: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !post(p, face) || !tied(p) { return }
+    let .Some(state) = marrow.WorldRead.block_state_with(p.read(), "connected", "false") else { return }
+    let _ = p.set(state)
+}
+
+priv fn release_ropes(b: Bed) needs { marrow.WorldRead, marrow.WorldWrite } {
+    untie(b.near_post(), b.face)
+    untie(b.far_post(), b.face ^ 1u8)
+}
+
+priv fn cloth_at(p: Cell, face: u8) -> Option<Bed> needs { marrow.WorldRead } {
+    if !p.valid() || !horizontal(face) { return .None }
+    let first = p.step(face)
+    if !first.loaded() { return .None }
+    let .Some(b) = bed_from(first, first.read()) else { return .None }
+    if gear(b.id) != .Cloth || !(p == b.near_post() || p == b.far_post()) || !b.intact() { return .None }
+    .Some(b)
+}
+
+priv fn cut(p: Cell, face: u8) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let .Some(b) = cloth_at(p, face) else { return }
+    stop_at(b.foot)
+    // Explosions may also remove the foot later in the same world update.
+    // Give its normal loot table priority and settle only if it survives.
+    let _ = b.foot.request_update()
+}
+
+// A second notification may coincide with an older tick coming due.
+// Minecraft will not queue that position twice. Retain only collisions
+// from this dispatch tick, so no periodic scan or permanent index is needed.
+priv fn wall_changed(p: Cell) needs { marrow.Core, marrow.WorldWrite } {
+    if !p.valid() || marrow.WorldWrite.schedule_block_tick(p.dim, p.x, p.y, p.z, 2) { return }
+    let .Some(l) = camp() else { return }
+    let now = marrow.Core.tick()
+    if l.value.changed_at != now {
+        l.value.changed_at = now
+        l.value.coalesced.clear()
+    }
+    if l.value.coalesced.len() < 1024 { l.value.coalesced.push(p) }
+    release(move l)
+}
+
+priv fn wall_pending(p: Cell) -> bool needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Camp>() else { return false }
+    let l = move lease
+    let recent = false
+    if l.value.changed_at == marrow.Core.tick() {
+        for i in 0u64..l.value.coalesced.len() {
+            if l.value.coalesced[i] == p { recent = true; break }
+        }
+    }
+    release(move l)
+    recent
+}
+
+priv fn check_wall(p: Cell, state: u32) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let face = facing(state)
+    if !horizontal(face) || !p.step(face ^ 1u8).loaded() { return }
+    if !support(p, face) {
+        let .Some(empty) = vacant_state(state) else { return }
+        if p.set(empty) {
+            refund_drop(p, state, p, content.id_hash(NS, ROPE), false)
+        }
+    } else if tied(p) && p.step(face).loaded() && p.step(face).step(face).loaded()
+        && cloth_at(p, face).is_none() {
+        untie(p, face)
+    }
+}
+
+// Order matters. A partial host queue must never place an unowned head first or
+// consume a second item. A lone foot is retrievable by normal mining.
+priv fn hang(b: Bed, player: u32, slot: u16, creative: bool)
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    let near = b.near_post()
+    let far = b.far_post()
+    let foot = b.foot
+    let head = b.head()
+    if !near.allowed(player) || !far.allowed(player) || !foot.allowed(player) || !head.allowed(player) { return }
+    if !post(near, b.face) || !post(far, b.face ^ 1u8)
+        || !support(near, b.face) || !support(far, b.face ^ 1u8) {
+        notice(player, "comforts.missing")
+        return
+    }
+    if tied(near) || tied(far) || !available(foot.read()) || !available(head.read()) {
+        notice(player, "comforts.blocked")
+        return
+    }
+    let .Some(a) = marrow.WorldRead.block_state_with(near.read(), "connected", "true") else { return }
+    let .Some(z) = marrow.WorldRead.block_state_with(far.read(), "connected", "true") else { return }
+    let .Some(f) = material(b, false, state_flags(foot.read()) & marrow.BLOCK_FLUID_WATER != 0, false) else { return }
+    let .Some(h) = material(b, true, state_flags(head.read()) & marrow.BLOCK_FLUID_WATER != 0, false) else { return }
+    if !creative {
+        let debit = marrow.WorldWrite.player_inventory_transfer(player, slot, b.id, 0, -1, 0, false)
+        if debit.moved != -1 { return }
+    }
+    let coords = [foot.x, foot.y, foot.z, head.x, head.y, head.z,
+        near.x, near.y, near.z, far.x, far.y, far.z]
+    let n = marrow.WorldWrite.set_blocks(foot.dim, coords, [f, h, a, z])
+    if n == 0 && !creative {
+        // A synchronous debit cannot leave an occupied slot where the item came from.
+        let credit = marrow.WorldWrite.player_inventory_transfer(player, slot, b.id, 0, 1, 0, false)
+        if credit.moved != 1 && !put_away(player, b.id) {
+            let _ = drop_at(foot, b.id)
+        }
+    } else if n > 0 && n < 4 {
+        let _ = foot.request_update()
+    } else if n == 4 {
+        marrow.WorldWrite.play_sound(prim.id_hash_full("minecraft:block.wool.place"), 0, foot.dim,
+            foot.center(0.5), 1.0, 0.9, 0)
+    }
+}
+
+/// The game's item-use hook supplies both the acting player and the clicked rope.
+pub fn on_item_action() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let e = marrow.Core.event_context()
+    if !marrow.event_is_plain_item_use(e) || gear(e.item_hash) != .Cloth || e.player_id == 0
+        || marrow.event_is_synthetic(e) || e.hand > 1 || e.face > 5 || gear(e.block_hash) != .Rope { return false }
+    let p = Cell { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    if !p.accessible(e.player_id) { return true }
+    let .Some(b) = span(p, facing(p.read()), e.item_hash) else { return true }
+    let .Some(v) = marrow.WorldRead.player_vitals(e.player_id) else { return true }
+    if !ready(v) || v.game_mode > marrow.GAME_MODE_CREATIVE { return true }
+    let selected = marrow.WorldRead.player_selected_slot(e.player_id.to_u64())
+    if e.hand == 0 && selected >= 9 { return true }
+    let slot = if e.hand == 1 { marrow.PLAYER_INV_SLOT_OFFHAND } else { selected.to_u16() }
+    let held = marrow.WorldRead.player_slot_get(e.player_id, slot)
+    if held.key.bits != e.item_hash || held.amount <= 0 { return true }
+    if held.aux_val != 0 || e.meta_id != 0 {
+        notice(e.player_id, "comforts.custom")
+        return true
+    }
+    hang(b, e.player_id, slot, v.game_mode == marrow.GAME_MODE_CREATIVE)
+    true
+}

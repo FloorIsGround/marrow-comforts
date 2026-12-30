@@ -1,0 +1,153 @@
+namespace comforts
+
+pub fn Cell.loaded(p: Cell) -> bool needs { marrow.WorldRead } {
+    p.valid() && marrow.WorldRead.is_loaded(p.dim, p.x >> 4i32, p.z >> 4i32)
+}
+
+pub fn Cell.read(p: Cell) -> u32 needs { marrow.WorldRead } {
+    marrow.WorldRead.get_block(p.dim, p.x, p.y, p.z)
+}
+
+pub fn Cell.allowed(p: Cell, player: u32) -> bool needs { marrow.WorldRead } {
+    player != 0 && p.loaded() && marrow.WorldRead.player_may_interact(player, p.dim, p.x, p.y, p.z)
+}
+
+pub fn Cell.set(p: Cell, state: u32) -> bool needs { marrow.WorldWrite } {
+    marrow.WorldWrite.set_blocks(p.dim, [p.x, p.y, p.z], [state]) == 1
+}
+
+pub fn Cell.request_update(p: Cell) -> bool needs { marrow.WorldWrite } {
+    marrow.WorldWrite.schedule_block_tick(p.dim, p.x, p.y, p.z, 1)
+}
+
+pub fn Cell.accessible(p: Cell, player: u32) -> bool needs { marrow.Core, marrow.WorldRead } {
+    if !p.allowed(player) { return false }
+    let .Some(sample) = marrow.WorldRead.player_movement_sample(player) else { return false }
+    let .Some(hit) = marrow.Core.event_hit() else { return false }
+    if sample.dim != p.dim || hit.valid == 0 || hit.inside != 0
+        || !(hit.hit_x >= 0.0 && hit.hit_x <= 1.0 && hit.hit_y >= 0.0 && hit.hit_y <= 1.0
+            && hit.hit_z >= 0.0 && hit.hit_z <= 1.0) { return false }
+    let .Some(eye) = marrow.WorldRead.player_eye_height(player) else { return false }
+    let start = marrow.Vec3d { y: sample.pos.y + eye.to_f64(), ..sample.pos }
+    let ray = marrow.Vec3d {
+        x: p.x.to_f64() + hit.hit_x.to_f64() - start.x,
+        y: p.y.to_f64() + hit.hit_y.to_f64() - start.y,
+        z: p.z.to_f64() + hit.hit_z.to_f64() - start.z,
+    }
+    let dist = std.f64.sqrt(ray.x * ray.x + ray.y * ray.y + ray.z * ray.z)
+    let reach = marrow.WorldRead.entity_attr_value(marrow.player_entity(player),
+        prim.id_hash_full("minecraft:block_interaction_range")) ?? 4.5f64
+    if !(dist > 0.0 && dist <= reach + 0.015 && dist <= 64.0) { return false }
+    let .Some(first) = marrow.WorldRead.raycast_shapes(p.dim, start, ray, (dist + 0.04).to_f32(),
+        marrow.RAYCAST_OUTLINE) else { return false }
+    first.x == p.x && first.y == p.y && first.z == p.z
+}
+
+priv fn notice(player: u32, key: str) needs { marrow.WorldWrite } {
+    if player != 0 {
+        let _ = marrow.WorldWrite.send_player_message(player,
+            marrow.MSG_KIND_ACTIONBAR | marrow.MSG_FLAG_TRANSLATABLE, key)
+    }
+}
+
+priv fn is_value(state: u32, prop: str, value: str) -> bool needs { marrow.WorldRead } {
+    state != 0 && marrow.WorldRead.block_state_with(state, prop, value) == .Some(state)
+}
+
+priv fn facing(state: u32) -> u8 needs { marrow.WorldRead } {
+    for side in 2u8..6u8 {
+        if is_value(state, "facing", direction(side)) { return side }
+    }
+    255
+}
+
+priv fn state_flags(state: u32) -> u32 needs { marrow.WorldRead } {
+    let facts = [marrow.block_facts_empty()]
+    if marrow.WorldRead.block_facts([state], mut facts) != 1 { return 0 }
+    facts[0].flags
+}
+
+priv fn available(state: u32) -> bool needs { marrow.WorldRead } {
+    if state == 0 { return true }
+    let flags = state_flags(state)
+    if flags & (marrow.BLOCK_KNOWN | marrow.BLOCK_REPLACEABLE) != (marrow.BLOCK_KNOWN | marrow.BLOCK_REPLACEABLE)
+        || flags & marrow.BLOCK_ENTITY != 0 { return false }
+    // Never overwrite lava, an unknown fluid or a flowing stream with a new source.
+    flags & marrow.BLOCK_FLUID_ANY == 0 || (flags & (marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_SOURCE))
+        == (marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_SOURCE)
+}
+
+priv fn vacant_state(state: u32) -> Option<u32> needs { marrow.WorldRead } {
+    if !is_value(state, "waterlogged", "true") { return .Some(0u32) }
+    marrow.WorldRead.fluid_to_block(prim.id_hash_full("minecraft:water"))
+}
+
+priv fn bed_from(p: Cell, state: u32) -> Option<Bed> needs { marrow.WorldRead } {
+    let id = marrow.WorldRead.block_to_item(state)
+    if !(gear(id) is .Bag | .Cloth) { return .None }
+    let head = is_value(state, "part", "head")
+    if !head && !is_value(state, "part", "foot") { return .None }
+    at_end(p, facing(state), id, head)
+}
+
+pub fn Bed.matches(b: Bed, p: Cell) -> bool needs { marrow.WorldRead } {
+    p.loaded() && bed_from(p, p.read()) == .Some(b)
+}
+
+pub fn Bed.intact(b: Bed) -> bool needs { marrow.WorldRead } {
+    b.matches(b.foot) && b.matches(b.head())
+}
+
+priv fn material(b: Bed, head: bool, wet: bool, portable: bool) -> Option<u32> needs { marrow.WorldRead } {
+    let .Some(base) = marrow.WorldRead.item_to_block(b.id) else { return .None }
+    let .Some(oriented) = marrow.WorldRead.block_state_with(base, "facing", direction(b.face)) else { return .None }
+    let .Some(part) = marrow.WorldRead.block_state_with(oriented, "part", if head { "head" } else { "foot" }) else {
+        return .None
+    }
+    let .Some(state) = marrow.WorldRead.block_state_with(part, "waterlogged", if wet { "true" } else { "false" }) else {
+        return .None
+    }
+    if portable && gear(b.id) == .Bag { return marrow.WorldRead.block_state_with(state, "portable", "true") }
+    .Some(state)
+}
+
+pub fn Bed.write(b: Bed, foot: u32, head: u32) -> u32 needs { marrow.WorldWrite } {
+    let f = b.foot
+    let h = b.head()
+    marrow.WorldWrite.set_blocks(f.dim, [f.x, f.y, f.z, h.x, h.y, h.z], [foot, head])
+}
+
+pub fn Bed.clear(b: Bed) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !b.intact() { return false }
+    let .Some(first) = vacant_state(b.foot.read()) else { return false }
+    let .Some(second) = vacant_state(b.head().read()) else { return false }
+    // Only the foot owns loot if the host accepts a partial batch.
+    b.write(first, second) > 0
+}
+
+// Inventory transfer never creates an entity inside an active wake hook.
+// When full, queue the overflow as an ordinary item after the hook returns.
+priv fn put_away(player: u32, id: u64) -> bool needs { marrow.WorldWrite } {
+    marrow.WorldWrite.player_inventory_transfer(player, marrow.STORAGE_SLOT_ANY, id, 0, 1, 0, false).moved == 1
+}
+
+priv fn drop_at(p: Cell, id: u64) -> bool needs { marrow.WorldWrite } {
+    let stack = marrow.stack_handle_empty()
+    stack.key.bits = id
+    stack.amount = 1
+    marrow.WorldWrite.drop_item_ex(p.dim, p.center(0.25), marrow.Vec3d { x: 0.0, y: 0.08, z: 0.0 }, stack, 10)
+}
+
+// If the host refuses a drop, leave its owner recoverable by mining. Restore
+// only the exact air or water state left by this removal, never a replacement.
+priv fn refund_drop(owner: Cell, state: u32, where: Cell, id: u64, returned: bool)
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !returned && marrow.WorldRead.game_rule_bool(owner.dim, prim.id_hash_full("minecraft:block_drops")) == .Some(false) {
+        return
+    }
+    if drop_at(where, id) { return }
+    let .Some(empty) = vacant_state(state) else { return }
+    if owner.loaded() && owner.read() == empty && marrow.WorldRead.block_to_item(state) == id {
+        let _ = owner.set(state)
+    }
+}

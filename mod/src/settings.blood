@@ -1,0 +1,68 @@
+namespace comforts
+
+@derive(Copy, Eq)
+priv enum Timing { Disabled, Day, Night, Both }
+
+priv fn timing(key: str) -> Timing {
+    match key {
+        "NONE" => .Disabled,
+        "DAY" => .Day,
+        "NIGHT" => .Night,
+        "DAY_OR_NIGHT" => .Both,
+        _ => .Disabled,
+    }
+}
+
+/// Native Marrow controls with the same bounds as the server file.
+pub fn config_schema() -> content.CfgSchema {
+    let s = content.CfgSchema.for_mod(NS)
+    let choices = ["NONE", "DAY", "NIGHT", "DAY_OR_NIGHT"]
+    s.add(content.CfgField.flag("autoUse", true).server())
+    s.add(content.CfgField.choice("sleepingBagUse", choices, "NIGHT").server())
+    s.add(content.CfgField.choice("hammockUse", choices, "DAY_OR_NIGHT").server())
+    s.add(content.CfgField.int("sleepingBagBreakChance", 0, 100, 0).server())
+    s.add(content.CfgField.float("sleepingBagBreakChanceLuckMultiplier", -1.0, 1.0, 0.0).server())
+    s.add(content.CfgField.text("sleepingBagEffects", "").server())
+    s.add(content.CfgField.flag("sleepingBagsStopPhantoms", true).server())
+    s.add(content.CfgField.flag("hammocksStopPhantoms", true).server())
+    s.add(content.CfgField.flag("restrictSleeping", false).server())
+    s.add(content.CfgField.float("restMultiplier", 1.0, 20.0, 2.0).server())
+    s.add(content.CfgField.flag("enableSleepingBagRecipes", true).server())
+    s.add(content.CfgField.flag("enableHammockRecipes", true).server())
+    s
+}
+
+priv fn allow_auto() -> bool needs { marrow.Save } {
+    marrow.Save.cfg_get("autoUse", "true") == "true"
+}
+
+priv fn use_window(kind: Gear) -> Timing needs { marrow.Save } {
+    if kind == .Bag { timing(marrow.Save.cfg_get("sleepingBagUse", "NIGHT")) }
+    else { timing(marrow.Save.cfg_get("hammockUse", "DAY_OR_NIGHT")) }
+}
+
+priv fn apply_recipes() needs { marrow.Save, marrow.WorldWrite } {
+    let no_bags = marrow.Save.cfg_get("enableSleepingBagRecipes", "true") == "false"
+    let no_cloth = marrow.Save.cfg_get("enableHammockRecipes", "true") == "false"
+    let disabled = Vec.new<str>()
+    if no_cloth { disabled.push("comforts:rope_and_nail") }
+    if no_bags || no_cloth {
+        for i in 0u8..16u8 {
+            let color = color_name(i)
+            if no_bags {
+                disabled.push("comforts:sleeping_bag_$color")
+                disabled.push("comforts:dye_sleeping_bag_$color")
+            }
+            if no_cloth {
+                disabled.push("comforts:hammock_$color")
+                disabled.push("comforts:dye_hammock_$color")
+            }
+        }
+    }
+    let _ = marrow.WorldWrite.recipe_filter(disabled.view_of())
+}
+
+/// Change only this package's crafting IDs on the next recipe reload.
+pub fn on_config_reload() needs { marrow.Save, marrow.WorldWrite } {
+    apply_recipes()
+}

@@ -1,0 +1,114 @@
+namespace comforts
+
+priv fn definitions() -> Vec<u8> {
+    let pack = content.ContentPackBuilder.new()
+    register_content(mut pack)
+    content.ContentPackBuilder.finish(move pack)
+}
+
+test "all sixteen colors have registered stackable gear and use canonical IDs" {
+    let raw = definitions()
+    let assert .Ok(view) = content.ContentPackView.open(raw.view_of())
+    assert view.count(content.TBL_BLOCK) == 33
+    assert view.count(content.TBL_ITEM) == 33
+    assert view.count(content.TBL_CREATIVE_TAB) == 1
+    assert gear(0) == .Other
+    assert gear(content.id_hash(NS, ROPE)) == .Rope
+    assert gear(content.id_hash("minecraft", "red_bed")) == .Other
+    for i in 0u8..16u8 {
+        let color = color_name(i)
+        let bag = content.id_hash(NS, "sleeping_bag_$color")
+        let cloth = content.id_hash(NS, "hammock_$color")
+        assert gear(bag) == .Bag && gear(cloth) == .Cloth
+        for key in [bag, cloth] {
+            let assert .Some(item) = content.find_item(raw.view_of(), key)
+            let assert .Some(block) = content.find_block(raw.view_of(), key)
+            assert item.category == content.ITEM_BLOCK_ITEM && item.max_stack == 64 && item.tab_id == 0
+            assert block.flags & content.BLK_WATERLOGGABLE != 0
+        }
+    }
+}
+
+test "all spans are reversible, with two different supports four free cells apart" {
+    let p = Cell { dim: -1, x: -1, y: 64, z: 15 }
+    let id = content.id_hash(NS, "hammock_pink")
+    for i in 0u16..256u16 {
+        let face = i.to_u8()
+        if !horizontal(face) {
+            assert span(p, face, id) is .None
+            assert at_end(p, face, id, true) is .None
+            continue
+        }
+        let assert .Some(b) = span(p, face, id)
+        assert b.near_post() == p && b.foot == p.step(face)
+        assert b.far_post() == p.step(face).step(face).step(face)
+        assert at_end(b.foot, face, id, false) == .Some(b)
+        assert at_end(b.head(), face, id, true) == .Some(b)
+        let assert .Some(reverse) = span(b.far_post(), face ^ 1u8, id)
+        assert reverse.head() == b.foot && reverse.foot == b.head()
+        assert reverse.overlaps(b) && b.overlaps(reverse)
+        assert !b.contains(p) && !b.contains(b.far_post())
+        assert b.rise() == 0.0625f32
+        assert !b.overlaps(Bed { foot: Cell { dim: 0, ..b.foot }, ..b })
+        assert !b.overlaps(Bed { foot: b.far_post(), ..b })
+    }
+    assert span(p, 2, content.id_hash(NS, "sleeping_bag_red")) is .None
+    assert at_end(p, 4, content.id_hash(NS, ROPE), false) is .None
+    assert at_end(p, 4, 0, true) is .None
+}
+
+test "boundary coordinates and invalid selectors are rejected before arithmetic" {
+    let p = Cell { dim: 0, x: -30000000, y: -2048, z: 29999999 }
+    let id = content.id_hash(NS, "hammock_light_gray")
+    assert span(p, 3, id) is .None && span(p, 4, id) is .None
+    assert span(Cell { x: -29999998, ..p }, 4, id) is .None
+    assert span(Cell { x: -29999997, ..p }, 4, id) is .Some(_)
+    assert at_end(Cell { x: 2147483647, ..p }, 5, id, false) is .None
+    assert at_end(Cell { z: -2147483647, ..p }, 2, id, false) is .None
+    assert at_end(Cell { y: 2048, ..p }, 2, id, false) is .None
+    assert !p.step(0).valid()
+    assert facing_bounds_for_test(p)
+}
+
+priv fn facing_bounds_for_test(p: Cell) -> bool {
+    let center = p.center(0.0)
+    surface_in_range(p, center)
+        && surface_in_range(p, marrow.Vec3d { y: center.y + 2.0, ..center })
+        && !surface_in_range(p, marrow.Vec3d { x: center.x + 3.001, ..center })
+        && !surface_in_range(p, marrow.Vec3d { y: center.y - 2.001, ..center })
+        && !surface_in_range(p, marrow.Vec3d { z: center.z - 3.001, ..center })
+}
+
+test "only a fresh authorization can move a player and unknown timing policies fail closed" {
+    assert !fresh(-1, 0) && !fresh(50, 49) && !fresh(50, 56)
+    assert fresh(50, 50) && fresh(50, 55)
+    assert fresh(9223372036854775806, 9223372036854775807)
+    assert timing("DAY_OR_NIGHT") == .Both && timing("DAY") == .Day && timing("NIGHT") == .Night
+    for word in ["NONE", "day", "", "daylight", "USE_WITHOUT_SLEEPING", " NIGHT"] {
+        assert timing(word) == .Disabled
+    }
+    assert sleep_notice(marrow.SLEEP_RESULT_NOT_SAFE, .Cloth) == "comforts.unsafe"
+    assert sleep_notice(marrow.SLEEP_RESULT_NOT_POSSIBLE_NOW, .Bag) == "comforts.night_only"
+    assert sleep_notice(marrow.SLEEP_RESULT_NOT_POSSIBLE_NOW, .Cloth) == "comforts.day"
+}
+
+test "no dead, mounted, spectating or already sleeping player can start a second rest" {
+    let v = marrow.player_vitals_empty()
+    v.health = 20.0
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    assert ready(v)
+    for flag in [marrow.PLAYER_FLAG_SLEEPING, marrow.PLAYER_FLAG_DEAD,
+        marrow.PLAYER_FLAG_IN_LAVA, marrow.PLAYER_FLAG_FALL_FLYING, marrow.PLAYER_FLAG_SWIMMING] {
+        v.flags = flag
+        assert !ready(v)
+    }
+    v.flags = 0
+    v.vehicle.bits = 4
+    assert !ready(v)
+    v.vehicle.bits = 0
+    v.game_mode = marrow.GAME_MODE_SPECTATOR
+    assert !ready(v)
+    v.game_mode = marrow.GAME_MODE_CREATIVE
+    v.health = 0.0
+    assert !ready(v)
+}

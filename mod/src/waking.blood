@@ -1,0 +1,71 @@
+namespace comforts
+
+// Wire levels are zero-based. The user-facing level of Speed I is 1.
+@derive(Copy, Eq)
+priv struct Boost {
+    id: u64
+    ticks: i32
+    level: u8
+}
+
+priv fn effect_entry(entry: str) -> Option<Boost> {
+    if entry.len() < 7 || entry.len() > 160 { return .None }
+    let fields = entry.split(";")
+    if fields.len() != 3 || !content.is_valid_block_id(fields[0]) { return .None }
+    let .Some(secs) = bcfg.parse_i64_scalar(fields[1]) else { return .None }
+    let .Some(power) = bcfg.parse_i64_scalar(fields[2]) else { return .None }
+    if secs < 1 || secs > 1000000 || power < 1 || power > 256 { return .None }
+    .Some(Boost { id: prim.id_hash_full(fields[0]), ticks: (secs * 20).to_i32(), level: (power - 1).to_u8() })
+}
+
+priv fn effects(player: u32) needs { marrow.Save, marrow.WorldWrite } {
+    let raw = marrow.Save.cfg_get("sleepingBagEffects", "")
+    if raw.len() == 0 || raw.len() > 1024 { return }
+    let entries = raw.split(",")
+    if entries.len() > 16 { return }
+    let boosts = Vec.new<Boost>()
+    for i in 0u64..entries.len() {
+        let .Some(effect) = effect_entry(entries[i].trim()) else { return }
+        boosts.push(effect)
+    }
+    let id = marrow.player_entity(player).bits
+    for i in 0u64..boosts.len() {
+        let e = boosts[i]
+        let _ = marrow.WorldWrite.player_effect(id, e.id, e.ticks, e.level, false, true)
+    }
+}
+
+priv fn chance(base: i64, luck: f64, factor: f64) -> f64 {
+    if base < 0 || base > 100 { return 0.0 }
+    if !(factor >= -1.0 && factor <= 1.0 && std.f64.is_finite(luck)) { return base.to_f64() }
+    std.num.clamp<f64>(base.to_f64() + luck * factor, 0.0, 100.0)
+}
+
+priv fn wear_roll(player: u32) -> bool needs { marrow.Core, marrow.Save, marrow.WorldRead } {
+    let base = bcfg.parse_i64_scalar(marrow.Save.cfg_get("sleepingBagBreakChance", "0")) ?? 0
+    let factor = bcfg.parse_f64_scalar(marrow.Save.cfg_get("sleepingBagBreakChanceLuckMultiplier", "0")) ?? 0.0
+    if base == 0 && factor == 0.0 { return false }
+    let luck = marrow.WorldRead.entity_attr_value(marrow.player_entity(player), prim.id_hash_full("minecraft:luck")) ?? 0.0
+    let percent = chance(base, luck, factor)
+    let seed = marrow.Core.rng_seed() ^ player.to_u64()
+    let tick = marrow.Core.tick()
+    let roll = std.hash.xxh64("$tick", seed) % 1000000u64
+    roll.to_f64() < percent * 10000.0
+}
+
+priv fn rest_stat(player: u32, kind: Gear) -> i32 needs { marrow.Save, marrow.WorldRead } {
+    let key = if kind == .Bag { "sleepingBagsStopPhantoms" } else { "hammocksStopPhantoms" }
+    if marrow.Save.cfg_get(key, "true") != "false" { return 0 }
+    marrow.WorldRead.player_stat(player, marrow.STAT_CUSTOM, prim.id_hash_full("minecraft:time_since_rest"))
+}
+
+// The sleep service resets the statistic itself. Restore only the part it
+// actually removed when the server explicitly opts out of the phantom reset.
+priv fn restore_stat(player: u32, before: i32) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if before <= 0 { return }
+    let key = prim.id_hash_full("minecraft:time_since_rest")
+    let now = marrow.WorldRead.player_stat(player, marrow.STAT_CUSTOM, key)
+    if now >= 0 && now < before {
+        let _ = marrow.WorldWrite.player_award_stat(player, marrow.STAT_CUSTOM, key, before - now)
+    }
+}

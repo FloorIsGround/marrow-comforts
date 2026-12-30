@@ -1,0 +1,100 @@
+namespace comforts
+
+priv const NS: str = "comforts"
+priv const ROPE: str = "rope_and_nail"
+
+@derive(Copy, Eq)
+priv enum Gear { Other, Bag, Cloth, Rope }
+
+priv fn gear_item(kind: Gear) -> content.ItemDef {
+    content.ItemDef {
+        id_hash: 0, name_off: 0, name_len: 0, max_stack: 64, durability: 0,
+        rarity: content.RARITY_COMMON, category: content.ITEM_BLOCK_ITEM,
+        attack_dmg: 0.0, attack_speed: 0.0, mining_speed: 0.0, harvest_tier: 0,
+        enchantability: 0, armor_slot: content.ARMOR_NONE, armor_pts: 0.0,
+        toughness: 0.0, knockback_res: 0.0, energy_cap: 0, nutrition: 0, saturation: 0.0,
+        flags: if kind == .Cloth { content.ITEM_CONSUME_USE_ON_CLIENT } else { 0u32 },
+        block_id: 0, model_id: 0, tab_id: content.CREATIVE_TAB_UNASSIGNED,
+    }
+}
+
+priv fn add_gear(mut out: content.ContentPackBuilder, kind: Gear, path: str) {
+    let rope = kind == .Rope
+    let flags = content.BLK_SUB_BOX_SHAPE | content.BLK_WATERLOGGABLE | content.BLK_NO_SUFFOCATE
+        | content.BLK_NO_REDSTONE_CONDUCT
+    let bits = content.STATE_FACING | content.STATE_WATERLOGGED
+    if rope {
+        flags |= content.BLK_NO_COLLISION | content.BLK_FACE_CLICKED_OUTWARD
+        bits = content.STATE_FACING_6 | content.STATE_WATERLOGGED
+    }
+    out.add_block(NS, path, content.BlockDef {
+        id_hash: 0, name_off: 0, name_len: 0, hardness: 0.2, blast_res: 0.2,
+        light_level: 0, min_tool_tier: content.TOOL_TIER_HAND, tool_kind_mask: 0,
+        render_layer: if rope { content.RENDER_CUTOUT } else { content.RENDER_SOLID },
+        flags, state_bits: bits, model_id: 0, loot_table_id: 0, map_color: 0,
+    })
+    out.add_item_in_tab(NS, path, gear_item(kind), NS, "camp")
+    let _ = out.set_block_sound(NS, path, if rope { .Wood } else { .Wool })
+    let ex = content.block_extras_default()
+    ex.flags = content.MBLX_PLACE_CHECK | content.MBLX_EMPTY_OCCLUSION | content.MBLX_NO_MOB_SPAWN
+        | content.MBLX_FULL_SHADE_BRIGHTNESS | content.MBLX_PROPAGATES_SKYLIGHT
+    ex.push_reaction = content.PUSH_IMMOVEABLE
+    if rope {
+        ex.flags |= content.MBLX_NEIGHBOR_EVENT
+        let _ = out.set_block_state_props(NS, path, [content.id_hash(NS, "connected")])
+        let _ = out.set_block_shape_msh2_channel(NS, path, content.MSH2_STATE_DEFAULT, content.MSH2_CH_COLLISION, [])
+        for face in 0u8..6u8 {
+            for linked in 0u16..2u16 {
+                let depth: i16 = if linked == 0 { 4 } else { 16 }
+                let shape = content.QuarterBox.from_pixels(6, 0, 0, 10, 8, depth)
+                let box = content.quarter_box_rotate_facing(shape, content.FACE_SOUTH, face)
+                let _ = out.set_block_shape_msh2(NS, path, face.to_u16() | (linked << 3u16), [box])
+            }
+        }
+    } else {
+        if kind == .Bag {
+            // Marrow initially faces the player. Extend behind that orientation.
+            ex.partner_rule = content.PARTNER_BACK_HORIZONTAL
+            let _ = out.set_block_state_props(NS, path, [content.id_hash(NS, "part"), content.id_hash(NS, "portable")])
+        } else {
+            let _ = out.set_block_state_props(NS, path, [content.id_hash(NS, "part")])
+        }
+        let rise: i16 = if kind == .Cloth { 1 } else { 3 }
+        let surface = content.QuarterBox.from_pixels(0, 0, 0, 16, rise, 16)
+        let _ = out.set_block_shape_msh2(NS, path, content.MSH2_STATE_DEFAULT, [surface])
+    }
+    let _ = out.set_block_extras(NS, path, ex)
+}
+
+/// Each item, including hammock cloth, has a matching block ID for pick-block and loot.
+pub fn register_content(mut out: content.ContentPackBuilder) {
+    out.add_creative_tab_with_icon(NS, "camp", "itemGroup.comforts", content.CreativeTabDef {
+        id_hash: 0, name_off: 0, name_len: 0, title_off: 0, title_len: 0,
+        icon_item_id: content.CREATIVE_TAB_ICON_NONE, sort_order: 0, flags: 0,
+    }, NS, "sleeping_bag_red")
+    out.add_state_prop(NS, "part", "rolled,foot,head", content.StatePropSpec {
+        id_hash: 0, name_off: 0, name_len: 0, values_off: 0, values_len: 0,
+        kind: content.PROP_ENUM, bit_width: 2, value_count: 3, min_val: 0, default_val: 0,
+    })
+    for label in ["connected", "portable"] {
+        out.add_state_prop(NS, label, "", content.StatePropSpec {
+            id_hash: 0, name_off: 0, name_len: 0, values_off: 0, values_len: 0,
+            kind: content.PROP_BOOL, bit_width: 1, value_count: 2, min_val: 0, default_val: 0,
+        })
+    }
+    add_gear(mut out, .Rope, ROPE)
+    for i in 0u8..16u8 {
+        let color = color_name(i)
+        add_gear(mut out, .Bag, "sleeping_bag_$color")
+    }
+    for i in 0u8..16u8 {
+        let color = color_name(i)
+        add_gear(mut out, .Cloth, "hammock_$color")
+    }
+}
+
+/// Verify the active mod version in a test game or server log.
+pub fn on_init() needs { marrow.Core, marrow.Save, marrow.WorldWrite } {
+    apply_recipes()
+    marrow.Core.log(.Info, "Comforts 0.1.0 ready")
+}

@@ -1,0 +1,2 @@
+restrictSleeping = true
+restMultiplier = 2.0

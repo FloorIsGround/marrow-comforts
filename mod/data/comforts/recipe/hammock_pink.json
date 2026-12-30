@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "comforts:hammock",
+  "pattern": [
+    " T ",
+    "SWS",
+    " T "
+  ],
+  "key": {
+    "S": "minecraft:string",
+    "T": "minecraft:stick",
+    "W": "minecraft:pink_wool"
+  },
+  "result": {
+    "id": "comforts:hammock_pink",
+    "count": 1
+  }
+}

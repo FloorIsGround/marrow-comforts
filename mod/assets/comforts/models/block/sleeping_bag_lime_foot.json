@@ -1,0 +1,70 @@
+{
+  "ambientocclusion": true,
+  "textures": {
+    "particle": "comforts:block/sleeping_bag/lime",
+    "cloth": "comforts:block/sleeping_bag/lime"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        3,
+        16
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0.75,
+            5.5,
+            4.75,
+            9.5
+          ],
+          "texture": "#cloth"
+        },
+        "down": {
+          "uv": [
+            9.5,
+            9.5,
+            5.5,
+            5.5
+          ],
+          "texture": "#cloth"
+        },
+        "west": {
+          "uv": [
+            0.75,
+            5.5,
+            0.0,
+            9.5
+          ],
+          "texture": "#cloth",
+          "rotation": 90
+        },
+        "east": {
+          "uv": [
+            4.75,
+            5.5,
+            5.5,
+            9.5
+          ],
+          "texture": "#cloth",
+          "rotation": 270
+        },
+        "south": {
+          "uv": [
+            8.75,
+            5.5,
+            4.75,
+            4.75
+          ],
+          "texture": "#cloth"
+        }
+      }
+    }
+  ]
+}

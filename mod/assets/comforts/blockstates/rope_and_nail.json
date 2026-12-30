@@ -1,0 +1,48 @@
+{
+  "variants": {
+    "facing=north,connected=true": {
+      "model": "comforts:block/rope_and_nail_taut"
+    },
+    "facing=north,connected=false": {
+      "model": "comforts:block/rope_and_nail_loose"
+    },
+    "facing=east,connected=true": {
+      "model": "comforts:block/rope_and_nail_taut",
+      "y": 90
+    },
+    "facing=east,connected=false": {
+      "model": "comforts:block/rope_and_nail_loose",
+      "y": 90
+    },
+    "facing=south,connected=true": {
+      "model": "comforts:block/rope_and_nail_taut",
+      "y": 180
+    },
+    "facing=south,connected=false": {
+      "model": "comforts:block/rope_and_nail_loose",
+      "y": 180
+    },
+    "facing=west,connected=true": {
+      "model": "comforts:block/rope_and_nail_taut",
+      "y": 270
+    },
+    "facing=west,connected=false": {
+      "model": "comforts:block/rope_and_nail_loose",
+      "y": 270
+    },
+    "facing=up,connected=true": {
+      "model": "comforts:block/rope_and_nail_taut"
+    },
+    "facing=up,connected=false": {
+      "model": "comforts:block/rope_and_nail_loose"
+    },
+    "facing=down,connected=true": {
+      "model": "comforts:block/rope_and_nail_taut",
+      "y": 180
+    },
+    "facing=down,connected=false": {
+      "model": "comforts:block/rope_and_nail_loose",
+      "y": 180
+    }
+  }
+}

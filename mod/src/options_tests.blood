@@ -1,0 +1,62 @@
+namespace comforts
+
+test "effect levels are one based and malformed, negative and extreme inputs are ignored" {
+    let assert .Some(speed) = effect_entry("minecraft:speed;20;2")
+    assert speed.id == prim.id_hash_full("minecraft:speed")
+    assert speed.ticks == 400 && speed.level == 1
+    let assert .Some(jump) = effect_entry("minecraft:jump_boost;10;1")
+    assert jump.ticks == 200 && jump.level == 0
+    for entry in ["", ";", "speed;20;1", "bad:id:extra;5;1", "a:b;3", "a:b;3;4;5",
+        "minecraft:speed;1000001;1", "minecraft:speed;-3;1", "minecraft:speed;0;1",
+        "minecraft:speed;20;0", "minecraft:speed;20;257", "minecraft:speed;20;-2",
+        "test:abc;20;1.0", "minecraft:speed;9223372036854775808;1", "A:b;30;1"] {
+        assert effect_entry(entry) is .None
+    }
+    assert chance(0, -5.0, 0.5) == 0.0
+    assert chance(90, 50.0, 1.0) == 100.0
+    assert chance(50, 2.0, -0.5) == 49.0
+    assert chance(121, 0.0, 0.0) == 0.0
+    assert chance(75, 3.0, 4.0) == 75.0
+}
+
+test "only bounded, versioned recovery records impose a wait" {
+    assert cooldown_length(9000, 2.0) == 4500
+    assert cooldown_length(24000, 20.0) == 1200
+    assert cooldown_length(24001, 2.0) == 0
+    assert cooldown_length(1000, 0.0) == 0
+    assert cooldown_length(200, -3.0) == 0
+    let buf = [0u8; 16]
+    assert !recovering(buf, 80)
+    wire.put_u32_le(mut buf, 0, 0x31545352u32)
+    wire.put_i64_le(mut buf, 4, 80)
+    wire.put_u32_le(mut buf, 12, 4500)
+    assert recovering(buf, 80) && recovering(buf, 4579)
+    assert !recovering(buf, 79) && !recovering(buf, 4580)
+    for i in 0u64..16u64 { assert !recovering(buf[0u64..i], 100) }
+    wire.put_u32_le(mut buf, 12, 4294967295u32)
+    assert !recovering(buf, 88)
+    wire.put_u32_le(mut buf, 12, 12)
+    wire.put_i64_le(mut buf, 4, -1)
+    assert !recovering(buf, 1)
+}
+
+test "timing and wake settings are read from server config, with zero wear by default" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    provide { marrow.SimHost(s) } {
+        assert allow_auto() && use_window(.Bag) == .Night && use_window(.Cloth) == .Both
+        assert !wear_roll(7)
+        let _ = marrow.Save.cfg_set("sleepingBagBreakChance", "100")
+        assert wear_roll(7)
+        let _ = marrow.Save.cfg_set("sleepingBagUse", "NONE")
+        let _ = marrow.Save.cfg_set("autoUse", "false")
+        assert !allow_auto() && use_window(.Bag) == .Disabled
+        assert use_window(.Cloth) == .Both
+        let _ = marrow.Save.cfg_set("hammockUse", "DAY")
+        assert use_window(.Cloth) == .Day
+        let _ = marrow.Save.cfg_set("enableHammockRecipes", "false")
+        let _ = marrow.Save.cfg_set("enableSleepingBagRecipes", "false")
+        on_config_reload()
+    }
+}

@@ -1,0 +1,135 @@
+namespace comforts
+
+priv fn ready(v: marrow.PlayerVitals) -> bool {
+    v.health > 0.0 && v.game_mode <= marrow.GAME_MODE_ADVENTURE && v.vehicle.bits == 0
+        && v.flags & (marrow.PLAYER_FLAG_DEAD | marrow.PLAYER_FLAG_SLEEPING | marrow.PLAYER_FLAG_IN_LAVA
+            | marrow.PLAYER_FLAG_SWIMMING | marrow.PLAYER_FLAG_FALL_FLYING) == 0
+}
+
+priv fn sleep_notice(code: u8, kind: Gear) -> str {
+    if code == marrow.SLEEP_RESULT_NOT_POSSIBLE_HERE { return "comforts.unsupported" }
+    if code == marrow.SLEEP_RESULT_TOO_FAR_AWAY { return "comforts.distance" }
+    if code == marrow.SLEEP_RESULT_NOT_SAFE { return "comforts.unsafe" }
+    if code == marrow.SLEEP_RESULT_NOT_POSSIBLE_NOW {
+        return if kind == .Cloth { "comforts.day" } else { "comforts.night_only" }
+    }
+    "comforts.blocked"
+}
+
+priv fn overhead_ok(p: Cell) -> bool needs { marrow.WorldRead } {
+    let above = p.step(1)
+    if !above.loaded() { return false }
+    let id = above.read()
+    if id == 0 { return true }
+    let flags = state_flags(id)
+    flags & marrow.BLOCK_KNOWN != 0 && flags & (marrow.BLOCK_FULL_CUBE | marrow.BLOCK_FLUID_ANY) == 0
+}
+
+priv fn attempt(player: u32, b: Bed, portable: bool)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let kind = gear(b.id)
+    if player == 0 || !(kind is .Bag | .Cloth) || !b.foot.allowed(player) || !b.head().allowed(player) { return }
+    if !b.intact() || (kind == .Cloth && !suspended(b)) { return }
+    let .Some(sample) = marrow.WorldRead.player_movement_sample(player) else { return }
+    if sample.dim != b.foot.dim { return }
+    let .Some(v) = marrow.WorldRead.player_vitals(player) else { return }
+    if !ready(v) {
+        if v.vehicle.bits != 0 { notice(player, "comforts.mount") }
+        return
+    }
+    let at = if surface_in_range(b.head(), sample.pos) { b.head() } else { b.foot }
+    if !surface_in_range(at, sample.pos) {
+        notice(player, "comforts.distance")
+        return
+    }
+    if !overhead_ok(b.foot) || !overhead_ok(b.head()) {
+        notice(player, "comforts.blocked")
+        return
+    }
+    let window = use_window(kind)
+    if window == .Disabled {
+        notice(player, "comforts.disabled")
+        return
+    }
+    if window == .Day && marrow.WorldRead.dimension_is_day(at.dim) != .Some(true) {
+        notice(player, "comforts.day_only")
+        return
+    }
+    if window == .Night && marrow.WorldRead.dimension_is_day(at.dim) != .Some(false) {
+        notice(player, "comforts.night_only")
+        return
+    }
+    if rested(player, at.dim) {
+        notice(player, "comforts.rested")
+        return
+    }
+    let .Some(l) = camp() else { return }
+    if busy(l.value, b, player) || l.value.resting.len() >= 1024 {
+        release(move l)
+        notice(player, "comforts.in_use")
+        return
+    }
+    let prior = rest_stat(player, kind)
+    let code = marrow.WorldWrite.player_sleep_at(player, at.x, at.y, at.z, b.rise())
+    if code == marrow.SLEEP_RESULT_OK {
+        restore_stat(player, prior)
+        let sleeper = Rest {
+            bed: b, player, at, portable, creative: v.game_mode == marrow.GAME_MODE_CREATIVE,
+        }
+        l.value.resting.push(sleeper)
+        announce(sleeper, .Start)
+    }
+    release(move l)
+    if code != marrow.SLEEP_RESULT_OK { notice(player, sleep_notice(code, kind)) }
+}
+
+
+/// The host calls this for both a successful skip and voluntary or forced exit.
+pub fn on_player_wake(ev: marrow.PlayerWakeEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let .Some(active) = retire(ev.player_id) else { return }
+    announce(active, .End)
+    let b = active.bed
+    if ev.dim != b.foot.dim || !b.intact() { return }
+    remember_sleep(ev)
+    if gear(b.id) != .Bag { return }
+    let .Some(v) = marrow.WorldRead.player_vitals(ev.player_id) else { return }
+    if v.health <= 0.0 || v.flags & marrow.PLAYER_FLAG_DEAD != 0 || v.game_mode > marrow.GAME_MODE_ADVENTURE { return }
+    if !b.foot.allowed(ev.player_id) || !b.head().allowed(ev.player_id) { return }
+    effects(ev.player_id)
+    let breakage = !active.creative && wear_roll(ev.player_id)
+    if !active.portable && !breakage { return }
+    let prior = b.foot.read()
+    if !b.clear() { return }
+    if breakage {
+        notice(ev.player_id, "comforts.broken")
+    } else if !active.creative && !put_away(ev.player_id, b.id) {
+        refund_drop(b.foot, prior, active.at, b.id, true)
+    }
+}
+
+/// A removed mattress must not keep an active claim or grant a second item.
+priv fn stop_at(p: Cell) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let .Some(r) = interrupt(p) else { return }
+    announce(r, .End)
+    let .Some(v) = marrow.WorldRead.player_vitals(r.player) else { return }
+    if v.flags & marrow.PLAYER_FLAG_SLEEPING == 0 || v.health <= 0.0 { return }
+    let .Some(now) = marrow.WorldRead.player_movement_sample(r.player) else { return }
+    if now.dim != r.at.dim || !surface_in_range(r.at, now.pos) { return }
+    // A same-position server teleport uses vanilla's stop-sleep path.
+    let _ = marrow.WorldWrite.player_teleport(r.player, now.dim, now.pos, now.yaw, now.pitch)
+}
+
+/// An interaction must originate from the player's actual click on one of the two halves.
+pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let e = marrow.Core.event_context()
+    if !(gear(e.block_hash) is .Bag | .Cloth) || e.player_id == 0 || e.hand != 0
+        || marrow.event_is_synthetic(e) || (e.flags & 1) != 0 && e.item_hash != 0 { return }
+    let p = Cell { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    marrow.Core.cancel_event()
+    if !p.accessible(e.player_id) { return }
+    let .Some(b) = bed_from(p, p.read()) else { return }
+    if b.id != e.block_hash { return }
+    let portable = gear(b.id) == .Bag && is_value(b.foot.read(), "portable", "true")
+    attempt(e.player_id, b, portable)
+}

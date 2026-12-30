@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_transmute",
+  "category": "misc",
+  "group": "comforts:dye_sleeping_bag",
+  "input": "#comforts:sleeping_bags",
+  "material": "minecraft:white_dye",
+  "result": {
+    "id": "comforts:sleeping_bag_white",
+    "count": 1
+  }
+}

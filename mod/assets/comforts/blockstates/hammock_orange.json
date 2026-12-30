@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,part=rolled": {
+      "model": "comforts:block/hammock_orange_foot"
+    },
+    "facing=north,part=foot": {
+      "model": "comforts:block/hammock_orange_foot"
+    },
+    "facing=north,part=head": {
+      "model": "comforts:block/hammock_orange_head"
+    },
+    "facing=east,part=rolled": {
+      "model": "comforts:block/hammock_orange_foot",
+      "y": 90
+    },
+    "facing=east,part=foot": {
+      "model": "comforts:block/hammock_orange_foot",
+      "y": 90
+    },
+    "facing=east,part=head": {
+      "model": "comforts:block/hammock_orange_head",
+      "y": 90
+    },
+    "facing=south,part=rolled": {
+      "model": "comforts:block/hammock_orange_foot",
+      "y": 180
+    },
+    "facing=south,part=foot": {
+      "model": "comforts:block/hammock_orange_foot",
+      "y": 180
+    },
+    "facing=south,part=head": {
+      "model": "comforts:block/hammock_orange_head",
+      "y": 180
+    },
+    "facing=west,part=rolled": {
+      "model": "comforts:block/hammock_orange_foot",
+      "y": 270
+    },
+    "facing=west,part=foot": {
+      "model": "comforts:block/hammock_orange_foot",
+      "y": 270
+    },
+    "facing=west,part=head": {
+      "model": "comforts:block/hammock_orange_head",
+      "y": 270
+    }
+  }
+}

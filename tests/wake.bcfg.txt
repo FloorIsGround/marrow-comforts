@@ -1,0 +1,5 @@
+sleepingBagBreakChance = 100
+sleepingBagEffects = "minecraft:speed;20;2,minecraft:jump_boost;10;1"
+sleepingBagsStopPhantoms = false
+restrictSleeping = true
+restMultiplier = 2.0

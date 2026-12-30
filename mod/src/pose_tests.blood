@@ -1,0 +1,138 @@
+namespace comforts
+
+priv fn pretend() -> Rest {
+    let b = sample_bag()
+    Rest { bed: b, player: 7, at: b.head(), portable: true, creative: false }
+}
+
+test "render hints reject truncation, hostile identifiers and invalid coordinates" {
+    let r = pretend()
+    let data = encode_pillow(r, .Start)
+    let assert .Some(p) = decode_pillow(data)
+    assert p.at == r.at && p.player == 7 && p.face == 5 && !p.foot
+    for i in 0u64..28u64 { assert decode_pillow(data[0u64..i]) is .None }
+    for offset in [0u64, 4u64, 12u64, 16u64, 20u64, 24u64] {
+        let corrupt = data
+        wire.put_u32_le(mut corrupt, offset, 2147483648u32)
+        assert decode_pillow(corrupt) is .None
+    }
+    for n in 0u16..256u16 {
+        let v = n.to_u8()
+        let sample = encode_pillow(r, .Arrive)
+        sample[26] = v
+        assert decode_pillow(sample).is_some() == (v <= 2)
+        sample = encode_pillow(r, .End)
+        sample[27] = v
+        assert decode_pillow(sample).is_some() == (v == 0)
+        data[24] = v
+        assert decode_pillow(data).is_some() == horizontal(v)
+    }
+}
+
+test "only one orientation per entity, with an absolute client rendering budget" {
+    let s = Scene { epoch: 1, dimension: 1, views: Vec.new<View>() }
+    let assert .Some(p) = decode_pillow(encode_pillow(pretend(), .Start))
+    for n in 1u32..4096u32 {
+        visible(mut s, Pillow { player: n, ..p }, 30)
+    }
+    assert s.views.len() == 256
+    visible(mut s, Pillow { player: 2, face: 4, ..p }, 40)
+    assert s.views.len() == 256 && s.views[1].pillow.face == 4 && s.views[1].since == 40
+}
+
+test "pose rotation keeps each sleeper pointed at the pillow for arbitrary body yaws" {
+    for i in 0i32..721i32 {
+        let yaw = (i - 360).to_f32()
+        for face in 2u8..6u8 {
+            let a = yaw * 0.01745329252f32 - rotate_to(face, yaw)
+            let pt = pretend().at
+            let dir = pt.step(face)
+            assert std.f32.abs(-std.f32.cos(a) - (dir.x - pt.x).to_f32()) < 0.001f32
+            assert std.f32.abs(std.f32.sin(a) - (dir.z - pt.z).to_f32()) < 0.001f32
+        }
+    }
+}
+
+test "render alignment expires on waking or changing worlds without moving the player" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let r = pretend()
+    let id = marrow.player_entity(7)
+    let world = marrow.world_identity_empty()
+    world.world_id[0] = 1
+    world.source = marrow.WORLD_SOURCE_REMOTE_MARROW
+    world.world_epoch = 1
+    world.dim_epoch = 1
+    marrow.sim_set_world_identity(s, world)
+    provide { marrow.SimHost(s) } {
+        lay(s, r.bed, true)
+        marrow.sim_set_active_state_domain(s, marrow.STATE_DOMAIN_CLIENT)
+        assert on_frame_begin() == 0
+        let at = marrow.EntityPlacement { dim: 0, pos: [16.5, 64.3125, 3.5], yaw: -90.0, pitch: 6.0, body_yaw: -90.0 }
+        marrow.sim_set_entity_placement(s, id, .Some(at))
+        marrow.sim_set_entity_pose_info(s, id, marrow.EntityPoseInfo {
+            pose_id: marrow.ENTITY_POSE_SLEEPING, flags: marrow.ENTITY_POSTURE_SLEEPING,
+        })
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(r, .Start))
+        assert on_net_s2c()
+        assert on_frame_begin() == 1
+        let assert .Some(view) = marrow.sim_entity_pose_offset(s, id, marrow.POSE_PART_ROOT)
+        assert view.pos_off[1] == 1.501f32
+        let assert .Some(after) = marrow.WorldRead.entity_placement(id, 1.0)
+        assert after.pos[0] == at.pos[0] && after.pos[1] == at.pos[1] && after.pos[2] == at.pos[2]
+        assert after.yaw == at.yaw && after.pitch == at.pitch && after.body_yaw == at.body_yaw
+        marrow.sim_set_entity_pose_info(s, id, marrow.EntityPoseInfo { pose_id: 0, flags: 0 })
+        assert on_frame_begin() == 0
+        assert marrow.state_try_claim_client<Scene>() is .Missing
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(r, .Start))
+        assert on_net_s2c()
+        world.dim_epoch = 2
+        marrow.sim_set_world_identity(s, world)
+        assert on_frame_begin() == 0
+        assert marrow.state_try_claim_client<Scene>() is .Missing
+    }
+}
+
+test "a late watcher sees the sleeper only at the exact sleeping height and until the server ends the rest" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    let r = pretend()
+    let id = marrow.player_entity(7)
+    let world = marrow.world_identity_empty()
+    world.world_id[0] = 1
+    world.source = marrow.WORLD_SOURCE_REMOTE_MARROW
+    world.world_epoch = 1
+    world.dim_epoch = 1
+    marrow.sim_set_world_identity(s, world)
+    provide { marrow.SimHost(s) } {
+        lay(s, r.bed, false)
+        marrow.sim_set_active_state_domain(s, marrow.STATE_DOMAIN_CLIENT)
+        let standing = marrow.EntityPlacement { dim: 0, pos: [16.5, 64.1875, 3.5],
+            yaw: -90.0, pitch: 0.0, body_yaw: -90.0 }
+        let lying = marrow.EntityPlacement { pos: [16.5, 64.3125, 3.5], ..standing }
+        marrow.sim_set_entity_pose_info(s, id, marrow.EntityPoseInfo {
+            pose_id: marrow.ENTITY_POSE_STANDING, flags: 0,
+        })
+        marrow.sim_set_entity_placement(s, id, .Some(lying))
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(r, .Start))
+        assert on_net_s2c() && on_frame_begin() == 0
+        marrow.sim_set_entity_placement(s, id, .Some(standing))
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(r, .Arrive))
+        assert on_net_s2c() && on_frame_begin() == 0
+        marrow.sim_set_entity_placement(s, id, .Some(lying))
+        assert on_frame_begin() == 1
+        let wrong = Rest { at: r.bed.foot, ..r }
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(wrong, .End))
+        assert on_net_s2c() && on_frame_begin() == 1
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(r, .End))
+        assert on_net_s2c() && on_frame_begin() == 0
+        assert marrow.state_try_claim_client<Scene>() is .Missing
+        marrow.sim_push_packet(s, posture_channel(), 0, encode_pillow(r, .Arrive))
+        assert on_net_s2c() && on_frame_begin() == 1
+        marrow.sim_set_entity_placement(s, id, .Some(standing))
+        assert on_frame_begin() == 0
+        assert marrow.state_try_claim_client<Scene>() is .Missing
+    }
+}

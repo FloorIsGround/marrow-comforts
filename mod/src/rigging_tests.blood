@@ -1,0 +1,141 @@
+namespace comforts
+
+// Cross a chunk boundary at the center, with the supporting walls outside
+// the four cells Comforts is allowed to modify.
+priv fn string_line(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Bed
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    let b = Bed { id: content.id_hash(NS, "hammock_cyan"), ..sample_bag() }
+    let rope = content.id_hash(NS, ROPE)
+    let assert .Some(left) = marrow.WorldRead.block_state_id("comforts:rope_and_nail[facing=east,connected=false,waterlogged=false]")
+    let assert .Some(right) = marrow.WorldRead.block_state_with(left, "facing", "west")
+    let assert .Some(f) = marrow.WorldRead.block_state_id("comforts:hammock_cyan[facing=east,part=foot,waterlogged=false]")
+    let assert .Some(h) = marrow.WorldRead.block_state_with(f, "part", "head")
+    for state in [left, right] {
+        let assert .Some(bound) = marrow.WorldRead.block_state_with(state, "connected", "true")
+        set_mapping(s, state, rope)
+        set_mapping(s, bound, rope)
+    }
+    for state in [f, h] { set_mapping(s, state, b.id) }
+    marrow.sim_set_item_to_block(s, b.id, f)
+    let flags = marrow.BLOCK_KNOWN | marrow.BLOCK_STURDY_EAST | marrow.BLOCK_STURDY_WEST
+    marrow.sim_set_block_facts(s, 42, marrow.BlockFacts { flags, ..marrow.block_facts_empty() })
+    assert b.near_post().step(4).set(42)
+    assert b.far_post().step(5).set(42)
+    assert b.near_post().set(left)
+    assert b.far_post().set(right)
+    assert marrow.WorldWrite.player_inventory_transfer(7, 0, b.id, 0, 2, 0, false).moved == 2
+    b
+}
+
+test "a short world write keeps exactly one owner for every piece of cloth" {
+    for limit in 0u32..5u32 {
+        let s = marrow.sim_new()
+        defer marrow.sim_close(move s)
+        prep(s)
+        provide { marrow.SimHost(s) } {
+            let b = string_line(s)
+            marrow.sim_set_blocks_remaining(s, .Some(limit))
+            hang(b, 7, 0, false)
+            marrow.sim_set_blocks_remaining(s, .None)
+            if limit == 0 {
+                assert marrow.WorldRead.player_slot_get(7, 0).amount == 2
+                assert b.foot.read() == 0 && b.head().read() == 0
+            } else {
+                assert marrow.WorldRead.player_slot_get(7, 0).amount == 1 && b.matches(b.foot)
+            }
+            if limit == 4 {
+                assert suspended(b) && b.intact()
+                // A second click, including from the other end, cannot pay again.
+                hang(b, 7, 0, false)
+                hang(Bed { foot: b.head(), face: 4, id: b.id }, 7, 0, false)
+                assert marrow.WorldRead.player_slot_get(7, 0).amount == 1
+                assert b.near_post().step(4).set(0)
+            }
+            settle(b)
+            settle(b)
+            assert b.foot.read() == 0 && b.head().read() == 0
+            assert !tied(b.near_post()) && !tied(b.far_post())
+            let drops = marrow.sim_dropped_items_ex(s)
+            assert drops.len() == (if limit > 0 { 1u64 } else { 0u64 })
+        }
+    }
+}
+
+test "every anchor and cloth cell must be loaded and allowed before the inventory debit" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    provide { marrow.SimHost(s) } {
+        let b = string_line(s)
+        for p in [b.foot, b.head(), b.near_post(), b.far_post()] {
+            marrow.sim_set_player_may_interact(s, 7, p.dim, p.x, p.y, p.z, false)
+            hang(b, 7, 0, false)
+            assert marrow.WorldRead.player_slot_get(7, 0).amount == 2
+            assert b.foot.read() == 0 && b.head().read() == 0
+            marrow.sim_set_player_may_interact(s, 7, p.dim, p.x, p.y, p.z, true)
+        }
+        marrow.sim_set_chunk_loaded(s, 0, 1, 0, false)
+        hang(b, 7, 0, false)
+        marrow.sim_set_chunk_loaded(s, 0, 1, 0, true)
+        hang(b, 7, 1, false)
+        assert marrow.WorldRead.player_slot_get(7, 0).amount == 2
+        assert b.foot.read() == 0 && b.head().read() == 0
+        hang(b, 7, 0, false)
+        assert b.intact() && suspended(b)
+        assert marrow.WorldRead.player_slot_get(7, 0).amount == 1
+        marrow.sim_set_chunk_loaded(s, 0, 1, 0, false)
+        settle(b)
+        marrow.sim_set_chunk_loaded(s, 0, 1, 0, true)
+        assert b.intact() && suspended(b)
+        assert marrow.sim_dropped_items_ex(s).len() == 0
+    }
+}
+
+test "wall changes wait for a fresh mirror and repeated notifications release a loose rope only once" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prep(s)
+    provide { marrow.SimHost(s) } {
+        let b = string_line(s)
+        let p = b.near_post()
+        let wall = p.step(4)
+        let ev = marrow.block_hook_event_empty()
+        ev.kind = marrow.BEV_NEIGHBOR_CHANGED
+        ev.block_hash = content.id_hash(NS, ROPE)
+        ev.state = p.read()
+        ev.x = p.x
+        ev.y = p.y
+        ev.z = p.z
+        ev.dim = p.dim
+        assert support(p, 5) && !tied(p)
+        marrow.sim_set_block_event(s, .Some(ev))
+        on_block_event()
+        on_block_event()
+        let pending = marrow.sim_scheduled_block_ticks(s)
+        assert pending.len() == 1 && pending[0].delay_ticks == 2
+        let due = pending[0].due_tick
+        assert marrow.sim_take_due_block_ticks(s, due - 1).len() == 0
+        assert marrow.sim_dropped_items_ex(s).len() == 0
+        marrow.sim_advance_frame(s)
+        marrow.sim_advance_frame(s)
+        // Lose the support just as the pending update comes due. The
+        // mirror still has the old wall during the first notification.
+        on_block_event()
+        assert marrow.sim_take_due_block_ticks(s, due).len() == 1
+        ev.kind = marrow.BEV_SCHEDULED_TICK
+        marrow.sim_set_block_event(s, .Some(ev))
+        on_block_event()
+        let retry = marrow.sim_scheduled_block_ticks(s)
+        assert retry.len() == 1 && retry[0].due_tick == due + 2
+        assert wall.set(0)
+        marrow.sim_advance_frame(s)
+        marrow.sim_advance_frame(s)
+        assert marrow.sim_take_due_block_ticks(s, due + 2).len() == 1
+        on_block_event()
+        on_block_event()
+        assert p.read() == 0
+        let drops = marrow.sim_dropped_items_ex(s)
+        assert drops.len() == 1
+        assert post(b.far_post(), 4)
+    }
+}

@@ -1,0 +1,43 @@
+namespace comforts
+
+// Optional per-player recovery. Base it on ticks actually skipped and use
+// monotonically advancing world age, independent of daylight and commands.
+priv fn cooldown_length(skipped: u64, multiplier: f64) -> u32 {
+    if skipped == 0 || skipped > 24000 || !(multiplier >= 1.0 && multiplier <= 20.0) { return 0 }
+    (skipped.to_f64() / multiplier).to_u32()
+}
+
+priv fn recovering(record: [u8], now: i64) -> bool {
+    if record.len() != 16 || wire.get_u32_le(record, 0) != 0x31545352u32 { return false }
+    let when = wire.get_i64_le(record, 4)
+    let duration = wire.get_u32_le(record, 12)
+    duration > 0 && duration <= 24000 && when >= 0 && now >= when && now - when < duration.to_i64()
+}
+
+priv fn rest_key(player: u32) -> Option<u64> needs { marrow.Save, marrow.WorldRead } {
+    if marrow.Save.cfg_get("restrictSleeping", "false") != "true" { return .None }
+    let .Some((hi, lo)) = marrow.WorldRead.player_uuid(player) else { return .None }
+    .Some(std.hash.xxh64("comforts/rest/$hi", lo))
+}
+
+priv fn rested(player: u32, dim: i32) -> bool needs { marrow.Save, marrow.WorldRead } {
+    let .Some(key) = rest_key(player) else { return false }
+    let buf = [0u8; 16]
+    if marrow.Save.load_blob(key, mut buf) != 16 { return false }
+    let .Some(info) = marrow.WorldRead.world_info(dim) else { return false }
+    recovering(buf, info.game_time)
+}
+
+priv fn remember_sleep(ev: marrow.PlayerWakeEvent) needs { marrow.Save, marrow.WorldRead } {
+    if ev.reason != marrow.WAKE_NIGHT_SKIPPED || ev.skipped == 0 { return }
+    let .Some(key) = rest_key(ev.player_id) else { return }
+    let .Some(info) = marrow.WorldRead.world_info(ev.dim) else { return }
+    let mult = bcfg.parse_f64_scalar(marrow.Save.cfg_get("restMultiplier", "2.0")) ?? 2.0
+    let length = cooldown_length(ev.skipped, mult)
+    if length == 0 || info.game_time < 0 { return }
+    let record = [0u8; 16]
+    wire.put_u32_le(mut record, 0, 0x31545352u32)
+    wire.put_i64_le(mut record, 4, info.game_time)
+    wire.put_u32_le(mut record, 12, length)
+    let _ = marrow.Save.save_blob(key, record)
+}
