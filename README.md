@@ -89,6 +89,6 @@ Keep the source `.marrow` and its companion assets ZIP together. A compiled `.cl
 
 Original Comforts and its artwork are by [Illusive Soulworks](https://github.com/illusivesoulworks/comforts) and contributors. This community project uses 67 unchanged in-game textures under the [upstream grant for code and assets](https://github.com/illusivesoulworks/comforts/blob/7ea9216691580a2c9ee97b722a621ffa2b4c537d/README.md). The Blood code, models, recipes and tests were written independently from player documentation, cleared artwork and [observed behavior](docs/observations.md).
 
-[LGPL-3.0-or-later](LICENSE) · [Attribution and changes](NOTICE) · [Original notice](LICENSE-UPSTREAM) · [GPLv3](COPYING) · [LGPLv3](COPYING.LESSER.txt) · [Texture provenance](docs/resources.tsv)
+[MIT AND LGPL-3.0-or-later](LICENSE) · [MIT code license](LICENSE-MIT) · [Attribution and changes](NOTICE) · [Original notice](LICENSE-UPSTREAM) · [GPLv3](COPYING) · [LGPLv3](COPYING.LESSER.txt) · [Texture provenance](docs/resources.tsv)
 
 Unofficial and unaffiliated with Illusive Soulworks, Mojang, Microsoft and MarrowMC. Minecraft supplies its own resources at runtime.

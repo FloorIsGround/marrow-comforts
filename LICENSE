@@ -1,22 +1,22 @@
-Comforts for Marrow
-Copyright (C) 2026 Comforts for Marrow contributors
-Original Comforts artwork Copyright (C) 2017-2022 Illusive Soulworks
+Comforts for Marrow — Split License Overview
+SPDX-License-Identifier: MIT AND LGPL-3.0-or-later
 
-SPDX-License-Identifier: LGPL-3.0-or-later
+This distribution combines an independent clean-room Blood implementation with
+unmodified upstream artwork:
 
-This program is free software: you can redistribute it and/or modify it
-under the terms of the GNU Lesser General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+1. Original clean-room code and port files (MIT):
+   All Blood source files (mod/lib.blood, mod/src/, mod/tests/), data/model/
+   recipe/tag definitions authored for this port, build/test scripts, release
+   tooling, and documentation are licensed under the MIT License.
+   See LICENSE-MIT for the complete MIT License text.
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
-License for more details.
+2. Bundled upstream artwork (LGPL-3.0-or-later):
+   The 67 unmodified in-game texture PNGs under mod/assets/comforts/textures/ by Illusive Soulworks (TheIllusiveC4) and contributors remain under the GNU Lesser General
+   Public License, version 3 or later (LGPL-3.0-or-later).
+   See LICENSE-UPSTREAM, COPYING.LESSER.txt (GNU LGPLv3), COPYING (GNU GPLv3),
+   and NOTICE for the complete terms and attribution.
 
-You should have received a copy of the GNU General Public License and
-the GNU Lesser General Public License along with this program. If not,
-see <https://www.gnu.org/licenses/>.
-
-The full texts are in COPYING and COPYING.LESSER.txt. See LICENSE-UPSTREAM
-for the complete original notice and NOTICE for attribution and changes.
+3. Combined distribution:
+   When redistributing the combined package containing both the clean-room
+   Blood implementation and the bundled upstream textures, comply with both
+   MIT and LGPL-3.0-or-later (SPDX: MIT AND LGPL-3.0-or-later).

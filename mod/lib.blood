@@ -96,5 +96,5 @@ pub fn register_content(mut out: content.ContentPackBuilder) {
 /// Verify the active mod version in a test game or server log.
 pub fn on_init() needs { marrow.Core, marrow.Save, marrow.WorldWrite } {
     apply_recipes()
-    marrow.Core.log(.Info, "Comforts 0.1.0 ready")
+    marrow.Core.log(.Info, "Comforts 0.1.1 ready")
 }
