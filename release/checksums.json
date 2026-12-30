@@ -1,0 +1,28 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "comforts-0.1.0.marrow",
+      "blake3": "9c59121ffb64b9b32126d984bcbff8905d2a56dbef505be9f7b6a48235f0a033",
+      "size": 58400,
+      "entries": 26,
+      "sha256": "be3d1d5bf169b5ca03f92a10e4235c3bf10c973c4967f5c5fa544f0d38036bb4"
+    },
+    {
+      "kind": "assets",
+      "file": "comforts-assets-7acd9603.zip",
+      "blake3": "7acd960340098c0ac9219403e3e509ce6c1274b6a0666c7671cb7492f36effef",
+      "size": 142999,
+      "entries": 369,
+      "sha256": "a8ceaa6178bdaa6c7d83cf92a94f826659d15a3c04162faa728ff2e50ce360f4"
+    }
+  ],
+  "gameplay_sha256": {
+    "camp": "afb500d98bfd803730bd8ffb02c999408bbb2a256fa7e4b4ab832d3610c57b5a",
+    "sleep": "a0da31655e3014c8e546ad693500f88449ac338c0a16ca4cfdef6ad81b703de0",
+    "hammock": "8c4a8f7128ca3d63a7ead968c57eca96f0c485eb78548dcb179ea8a65aff6ca8",
+    "bags": "371b8fbcc10a979f501aa9657a50a2765b9602b6bcec4f69645f27aac95ac93f",
+    "cloths": "c06dffd6f0e2806e8ddcc5b1981125dca696880e6ee256d4664f3847d2d3f8fd",
+    "knot": "816170a13d1e96d1b3f1f03d890a0859dbd5d1c56b6e47cd1640474f90a57bb6"
+  }
+}

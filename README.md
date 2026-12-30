@@ -7,18 +7,30 @@ Take a sleeping bag on the road and keep your bed at home as your respawn point.
 <!-- release-gallery -->
 ![A red sleeping bag at a spruce camp with a yellow hammock between two trees.](docs/media/camp.png)
 
+[Download 0.1.0](https://github.com/FloorIsGround/marrow-comforts/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+
 <details>
 <summary>More gameplay screenshots</summary>
 
 ![A camper asleep in a red sleeping bag beside the fire.](docs/media/sleep.png)
 
+A camper asleep in a red sleeping bag beside the fire.
+
 ![A player resting on the yellow hammock at night.](docs/media/hammock.png)
+
+A player resting on the yellow hammock at night.
 
 ![All sixteen sleeping bag colors laid out on a spruce floor.](docs/media/bags.png)
 
+All sixteen sleeping bag colors laid out on a spruce floor.
+
 ![All sixteen hammock colors hung between rows of posts.](docs/media/cloths.png)
 
+All sixteen hammock colors hung between rows of posts.
+
 ![A loose Rope and Nail beside one supporting the yellow hammock.](docs/media/knot.png)
+
+A loose Rope and Nail beside one supporting the yellow hammock.
 
 </details>
 
